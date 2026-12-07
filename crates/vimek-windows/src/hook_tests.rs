@@ -1907,6 +1907,7 @@ fn an_answer_after_the_space_is_applied_if_nothing_was_typed_since() {
     f.type_text("\u{8}");
     assert_eq!(f.text(), "xinchao");
     crate::suggest::test_auto_clear();
+    drop(f); // one field at a time: it holds the settings lock
 
     // Typing went on before the answer: nothing changes.
     let mut f = Field::new(auto_settings());
