@@ -47,6 +47,13 @@ struct HookState {
     run: SuggestRun,
     /// A space VIMEK typed after a chosen suggestion; a punctuation mark typed next replaces it.
     auto_space: bool,
+    /// What automatic mode just put on screen, so Backspace right after can give the keys back.
+    auto_applied: Option<AutoApplied>,
+    /// A chunk ended with Space before the model answered; applied when the answer comes, if
+    /// nothing was typed since.
+    pending_auto: Option<PendingAuto>,
+    /// The chunk the person gave back with Backspace: not applied again on the next Space.
+    auto_declined: String,
     /// The control the suggestion run was typed in: a new one starts a new run.
     focus: isize,
     /// `--test-input`: handle only keys carrying the test tag, let physical keys through.
@@ -65,6 +72,40 @@ thread_local! {
 }
 
 pub const TEST_INPUT_TAG: usize = 0x5649_4D54;
+
+/// How long Space waits for the model's answer before letting the space through; the answer can
+/// still be applied when it comes. Short enough for the keyboard hook.
+const AUTO_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
+
+#[derive(Clone, Debug)]
+struct AutoApplied {
+    /// The chunk as typed.
+    typed: String,
+    /// Characters VIMEK put on screen for it, the space included.
+    shown_len: usize,
+    /// Length of the run's screen right after, to tell whether anything was typed since.
+    screen_len: usize,
+}
+
+#[derive(Clone, Debug)]
+struct PendingAuto {
+    key: String,
+    window: String,
+    context: String,
+    /// Length of the run's screen with the space.
+    screen_len: usize,
+}
+
+/// The suggestion worker answered (on the hook thread): apply a held automatic choice.
+pub fn suggest_reply_arrived() {
+    STATE.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            if let Some(state) = guard.as_mut() {
+                state.auto_answer_arrived();
+            }
+        }
+    });
+}
 
 impl HookState {
     fn new(test_input: bool) -> HookState {
@@ -90,6 +131,9 @@ impl HookState {
             sent_to_game: false,
             run,
             auto_space: false,
+            auto_applied: None,
+            pending_auto: None,
+            auto_declined: String::new(),
             focus: 0,
             test_input,
             browser_probe_on_next_char: false,
@@ -300,7 +344,119 @@ impl HookState {
     fn reset_suggest(&mut self) {
         self.run.reset();
         self.auto_space = false;
+        self.auto_applied = None;
+        if self.pending_auto.take().is_some() {
+            suggest::hold("");
+        }
         suggest::hide();
+    }
+
+    /// The chunk on screen differs from `top` only in ways worth changing (marks, spacing).
+    fn auto_changes_text(&self, top: &suggest::AutoTop) -> bool {
+        top.text.to_lowercase() != self.run.window().to_lowercase()
+    }
+
+    /// Puts the model's first candidate in place of the chunk, then a space. `space_on_screen`:
+    /// the Space already went through and must be replaced too.
+    fn apply_auto(&mut self, top: &suggest::AutoTop, space_on_screen: bool) {
+        let typed_chunk = self.run.window();
+        let shown = vimek_core::suggest::proper_case(&top.text);
+        let (r, prior) = self.run.accept_choice_at(&top.text, &shown, hook_now_ms());
+        if let Some(ov) = prior {
+            self.emit_override(ov);
+        }
+        insights::discard();
+        self.engine.reset();
+        suggest::hide();
+        self.send_change(r.backspaces + usize::from(space_on_screen), &format!("{} ", r.insert), None);
+        self.auto_applied = Some(AutoApplied {
+            typed: typed_chunk,
+            shown_len: shown.chars().count() + 1,
+            screen_len: self.run.screen().chars().count(),
+        });
+    }
+
+    /// Automatic mode on Space: apply the model's first candidate when it is sure enough.
+    /// Returns true when it was applied (the Space is swallowed; VIMEK typed one).
+    fn auto_on_space(&mut self) -> bool {
+        let level = self.settings.ai_auto_level;
+        if level == 0 || !self.suggest_active() || !self.run.ends_in_word() {
+            return false;
+        }
+        let (focus, password) = focus_state();
+        if password || focus != self.focus {
+            return false;
+        }
+        let key = self.run.request_key();
+        if key == self.auto_declined {
+            return false;
+        }
+        match suggest::auto_top(&self.run, AUTO_WAIT) {
+            suggest::AutoReply::Ready(Some(top)) => {
+                if suggest::auto_applies(level, &top) && self.auto_changes_text(&top) {
+                    self.apply_auto(&top, false);
+                    return true;
+                }
+            }
+            suggest::AutoReply::Ready(None) => {}
+            suggest::AutoReply::Pending => {
+                suggest::hold(&key);
+                self.pending_auto = Some(PendingAuto {
+                    key,
+                    window: self.run.window(),
+                    context: self.run.context(),
+                    screen_len: self.run.screen().chars().count() + 1,
+                });
+            }
+        }
+        false
+    }
+
+    /// The answer for a chunk that ended with Space before it came.
+    fn auto_answer_arrived(&mut self) {
+        let Some(p) = self.pending_auto.clone() else { return };
+        let Some(top) = suggest::auto_ready(&p.key) else { return }; // not this one yet
+        self.pending_auto = None;
+        suggest::hold("");
+        let Some(top) = top else { return };
+        let level = self.settings.ai_auto_level;
+        // Only when nothing was typed after the space.
+        if self.run.screen().chars().count() != p.screen_len || !self.run.screen().ends_with(' ') {
+            return;
+        }
+        let (focus, password) = focus_state();
+        if password || focus != self.focus {
+            return;
+        }
+        self.run.erase(1);
+        if self.run.window() != p.window || self.run.context() != p.context {
+            self.run.append(' ');
+            return;
+        }
+        if !suggest::auto_applies(level, &top) || !self.auto_changes_text(&top) {
+            self.run.append(' ');
+            return;
+        }
+        self.apply_auto(&top, true);
+    }
+
+    /// Backspace right after automatic mode applied a candidate: give back the keys as typed and
+    /// tell the model it was wrong. Returns true when handled.
+    fn auto_take_back(&mut self) -> bool {
+        let Some(a) = self.auto_applied.take() else { return false };
+        if self.run.screen().chars().count() != a.screen_len {
+            return false;
+        }
+        self.run.erase(a.shown_len);
+        if let Some(ret) = self.run.check_retract_at(hook_now_ms()) {
+            suggest::retracted(&ret.context, &ret.raw, &ret.candidate, self.game_app, &self.exe, false);
+        }
+        self.run.append_str(&a.typed);
+        self.auto_declined = self.run.request_key();
+        self.engine.reset();
+        suggest::hide();
+        self.send_change(a.shown_len, &a.typed, None);
+        true
     }
 
     /// Returns true to swallow the key.
@@ -476,6 +632,20 @@ impl HookState {
                     return true;
                 }
                 _ => {}
+            }
+        }
+
+        // Automatic mode: Space applies the model's choice, Backspace right after gives it back.
+        if self.settings.ai_auto_level > 0 {
+            if kind == KeyKind::Backspace && mods == 0 {
+                if self.auto_take_back() {
+                    return true;
+                }
+            } else {
+                self.auto_applied = None;
+            }
+            if kind == KeyKind::Char(' ') && mods == 0 && self.auto_on_space() {
+                return true;
             }
         }
 

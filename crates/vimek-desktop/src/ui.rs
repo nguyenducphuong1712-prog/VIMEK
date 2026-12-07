@@ -738,7 +738,9 @@ impl App {
         });
         ui.add_space(8.0);
         self.card(ui, "Gợi ý dấu bằng AI (thử nghiệm)", |app, ui| {
-            let about = if app.settings.ai_suggest {
+            let about = if app.settings.ai_suggest && app.settings.ai_auto_level > 0 {
+                "Gõ liền không dấu, không cách rồi bấm Dấu cách: AI tự thêm dấu, ví dụ xinchao → xin chào. Sai thì bấm Backspace ngay: chữ trở lại như bạn gõ và AI ghi nhớ để lần sau không chọn vậy nữa; gõ lại chữ đúng để AI học theo. Chỉ với bảng mã Unicode. Model chạy ngay trên máy; chữ bạn gõ không được gửi đi."
+            } else if app.settings.ai_suggest {
                 "Gõ liền không dấu, không cách, ví dụ xinchao → xin chào. Phím 1-5 chọn gợi ý (VNI + AI: F1-F5, phím số vẫn gõ dấu), PgDn/PgUp lật trang khi có nhiều gợi ý, Esc giữ chữ đã gõ. Chỉ với bảng mã Unicode. Model chạy ngay trên máy; chữ bạn gõ không được gửi đi."
             } else {
                 "Đang tắt. Chọn AI, Telex + AI hoặc VNI + AI ở mục Kiểu gõ để bật."
@@ -801,6 +803,22 @@ impl App {
                             app.suggest_status = Some(app.platform.server_answers(port));
                         }
                     }
+                }
+                app.separator(ui);
+                let mut level = app.settings.ai_auto_level.min(10);
+                let mut level_changed = false;
+                let level_note = match level {
+                    0 => "0: tắt, hiện danh sách để chọn bằng phím số như trước.".to_string(),
+                    1..=3 => format!("{level}: AI tự đổi gần như mọi cụm, nhanh nhưng dễ sai hơn. Thấy đổi lung tung thì tăng lên."),
+                    4..=6 => format!("{level}: cân bằng; AI chỉ đổi khi khá chắc, còn lại để nguyên chữ không dấu."),
+                    _ => format!("{level}: thận trọng; AI chỉ đổi khi gần như chắc chắn hoặc bạn đã từng chọn cụm đó."),
+                };
+                app.row(ui, "Mức thận trọng khi AI tự đổi", &level_note, |ui| {
+                    level_changed = ui.add(egui::Slider::new(&mut level, 0..=10)).changed();
+                });
+                if level_changed {
+                    app.settings.ai_auto_level = level;
+                    app.commit();
                 }
                 app.separator(ui);
                 app.toggle_row(

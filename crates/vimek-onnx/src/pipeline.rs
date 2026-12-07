@@ -697,6 +697,21 @@ struct Labels {
 }
 
 /// One worker owns all sessions and the optional local history writer.
+/// How sure the last suggestion request was of its first candidate, for applying it without a
+/// choice (`Backend::last_top`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopInfo {
+    /// The first candidate, as returned.
+    pub text: String,
+    /// Its ranking score minus the best score of a candidate that reads differently; 99 when
+    /// there is no other candidate.
+    pub margin: f64,
+    /// The person chose this text for this input before and has not taken it back since.
+    pub pinned: bool,
+    /// Its personal-history bonus (positive: chosen before, negative: taken back).
+    pub history: f64,
+}
+
 pub struct Backend {
     boundary: CharGraph,
     tagger: CharGraph,
@@ -732,6 +747,7 @@ pub struct Backend {
     weights: [f64; 4],
     reranker: RerankerCfg,
     history: Option<History>,
+    last_top: Option<TopInfo>,
 }
 
 impl Backend {
@@ -1136,6 +1152,7 @@ impl Backend {
             weights,
             reranker,
             history: paths.history.map(History::load).transpose()?,
+            last_top: None,
         })
     }
 
@@ -4947,6 +4964,7 @@ impl Backend {
         if raw.is_empty() {
             return Ok(Vec::new());
         }
+        self.last_top = None;
         self.sync_user_vocab();
         let pinned = self
             .history
@@ -5426,6 +5444,24 @@ impl Backend {
                 .total_cmp(&self.row_score(a))
                 .then_with(|| a.text.cmp(&b.text))
         });
+        let ranked_scores: Vec<(String, f64, f64)> = rich
+            .iter()
+            .map(|c| (text::lower(&c.text), self.row_score(c), c.history))
+            .collect();
+        let pinned_lower: Vec<String> = pinned.iter().map(|p| text::lower(p)).collect();
+        let top_info = |v: &[RichCand]| -> Option<TopInfo> {
+            let first = v.first()?;
+            let key = text::lower(&first.text);
+            let (_, score, history) = ranked_scores.iter().find(|e| e.0 == key)?.clone();
+            let rival = ranked_scores
+                .iter()
+                .filter(|e| e.0 != key)
+                .map(|e| e.1)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let margin = if rival.is_finite() { score - rival } else { 99.0 };
+            let text = if right_punct.is_empty() { first.text.clone() } else { format!("{}{right_punct}", first.text) };
+            Some(TopInfo { text, margin, pinned: pinned_lower.contains(&key), history })
+        };
         let attach_punct = |v: Vec<RichCand>| -> Vec<String> {
             if right_punct.is_empty() {
                 v.into_iter().map(|c| c.text).collect()
@@ -5444,13 +5480,21 @@ impl Backend {
                 }
             }
             rich.truncate(k);
+            self.last_top = top_info(&rich);
             return Ok(attach_punct(rich));
         }
         if search_k > 3 && rich.len() > 3 {
             rich = self.diversify(rich, search_k);
         }
         rich.truncate(k);
+        self.last_top = top_info(&rich);
         Ok(attach_punct(rich))
+    }
+
+    /// How sure the last `suggest`/`suggest_elastic` call was of its first candidate; `None`
+    /// when it returned nothing.
+    pub fn last_top(&self) -> Option<TopInfo> {
+        self.last_top.clone()
     }
 
     pub fn suggest(

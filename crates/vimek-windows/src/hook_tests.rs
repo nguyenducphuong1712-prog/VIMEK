@@ -1800,3 +1800,122 @@ fn hook_manual_telex_override_dismissed_typed_empty_miss_and_password_gating() {
     );
     crate::suggest::hide();
 }
+
+// ---------------------------------------------------------------- automatic mode
+
+fn auto_settings() -> Settings {
+    Settings { ai_suggest: true, ai_auto_level: 5, ..settings() }
+}
+
+fn sure(text: &str) -> crate::suggest::AutoTop {
+    crate::suggest::AutoTop { text: text.to_string(), margin: 9.0, pinned: false, history: 0.0 }
+}
+
+impl Field {
+    /// Runs `f` on the hook outside a key event (a reply arriving) and applies what it sent.
+    fn outside_key(&mut self, f: impl FnOnce(&mut HookState)) {
+        SENT.with(|s| s.borrow_mut().clear());
+        f(&mut self.hook);
+        let sent = SENT.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        for input in sent {
+            let ki = unsafe { input.Anonymous.ki };
+            if ki.dwFlags.0 & KEYEVENTF_KEYUP.0 != 0 {
+                continue;
+            }
+            if ki.dwFlags.0 & KEYEVENTF_UNICODE.0 != 0 {
+                self.text.push(char::from_u32(ki.wScan as u32).unwrap());
+            } else {
+                self.natural(ki.wVk.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn automatic_mode_applies_a_sure_choice_on_space_without_a_list() {
+    let mut f = Field::new(auto_settings());
+    f.type_text("xinchao");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("xin chào")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "xin chào ");
+    // Digits are digits: there is no list to choose from.
+    f.type_text("2");
+    assert_eq!(f.text(), "xin chào 2");
+    crate::suggest::test_auto_clear();
+}
+
+#[test]
+fn automatic_mode_leaves_unsure_choices_and_level_zero_alone() {
+    let mut f = Field::new(auto_settings());
+    f.type_text("ban");
+    crate::suggest::test_auto(&f.hook.run, Some(crate::suggest::AutoTop { margin: 1.0, ..sure("bạn") }));
+    f.type_text(" ");
+    assert_eq!(f.text(), "ban ");
+    drop(f);
+    let mut f = Field::new(Settings { ai_auto_level: 0, ..auto_settings() });
+    f.type_text("xinchao");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("xin chào")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "xinchao ");
+    crate::suggest::test_auto_clear();
+}
+
+#[test]
+fn backspace_right_after_gives_the_keys_back_and_teaches_the_model() {
+    let mut f = Field::new(auto_settings());
+    let _ = crate::suggest::take_test_feedbacks();
+    f.type_text("thanh");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("thành")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "thành ");
+    f.type_text("\u{8}");
+    assert_eq!(f.text(), "thanh");
+    let feedback = crate::suggest::take_test_feedbacks();
+    assert!(
+        feedback.iter().any(|k| matches!(k, crate::suggest::FeedbackKind::Retract { candidate, .. } if candidate == "thành")),
+        "{feedback:?}"
+    );
+    // The same chunk is not changed again on the next Space.
+    crate::suggest::test_auto(&f.hook.run, Some(sure("thành")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "thanh ");
+    crate::suggest::test_auto_clear();
+}
+
+#[test]
+fn a_later_key_keeps_the_choice_and_backspace_then_deletes_normally() {
+    let mut f = Field::new(auto_settings());
+    f.type_text("xinchao");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("xin chào")));
+    f.type_text(" b\u{8}\u{8}");
+    assert_eq!(f.text(), "xin chào");
+    crate::suggest::test_auto_clear();
+}
+
+#[test]
+fn an_answer_after_the_space_is_applied_if_nothing_was_typed_since() {
+    let mut f = Field::new(auto_settings());
+    f.type_text("xinchao");
+    let key = f.hook.run.request_key();
+    crate::suggest::test_auto_pending();
+    f.type_text(" ");
+    assert_eq!(f.text(), "xinchao ");
+    crate::suggest::test_auto_arrives(&key, Some(sure("xin chào")));
+    f.outside_key(|h| h.auto_answer_arrived());
+    assert_eq!(f.text(), "xin chào ");
+    // Backspace still gives the keys back.
+    f.type_text("\u{8}");
+    assert_eq!(f.text(), "xinchao");
+    crate::suggest::test_auto_clear();
+
+    // Typing went on before the answer: nothing changes.
+    let mut f = Field::new(auto_settings());
+    f.type_text("xinchao");
+    let key = f.hook.run.request_key();
+    crate::suggest::test_auto_pending();
+    f.type_text(" b");
+    crate::suggest::test_auto_arrives(&key, Some(sure("xin chào")));
+    f.outside_key(|h| h.auto_answer_arrived());
+    assert_eq!(f.text(), "xinchao b");
+    crate::suggest::test_auto_clear();
+}

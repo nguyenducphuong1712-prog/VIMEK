@@ -84,6 +84,44 @@ struct Reply {
     caret: RECT,
 }
 
+/// How sure the model was of its first candidate for one request, for applying it on Space
+/// without a choice (`Settings::ai_auto_level`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AutoTop {
+    pub text: String,
+    /// Ranking score over the best candidate that reads differently (99: no other candidate).
+    pub margin: f64,
+    /// Chosen by the person for this input before, and not taken back since.
+    pub pinned: bool,
+    /// Personal-history bonus: negative once the person took this candidate back.
+    pub history: f64,
+}
+
+/// What the model said about the chunk on screen, for Space in automatic mode.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AutoReply {
+    /// The answer for this chunk: its first candidate, if there is one the backend can rate.
+    Ready(Option<AutoTop>),
+    /// Still being worked out.
+    Pending,
+}
+
+/// The margin the first candidate needs at each level, 1 (bold) to 10 (nearly certain). Measured
+/// on unspaced chunks of 1-4 words from news text (UD Vietnamese-VTB): margin 0.5 applies 94% of
+/// chunks with 79% right, 3 applies 73% with 90% right, 8 applies 43% with 99% right.
+const AUTO_MARGINS: [f64; 10] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+/// A candidate the person chose before for this input needs this much less.
+const PINNED_RELIEF: f64 = 3.0;
+
+/// Whether to apply `top` by itself at `level` (0: never).
+pub fn auto_applies(level: u8, top: &AutoTop) -> bool {
+    if level == 0 || top.text.trim().is_empty() || top.history < -0.25 {
+        return false; // off, nothing to apply, or taken back before
+    }
+    let need = AUTO_MARGINS[(level.min(10) - 1) as usize] - if top.pinned { PINNED_RELIEF } else { 0.0 };
+    top.margin >= need
+}
+
 #[derive(Default)]
 struct Shared {
     stopping: bool,
@@ -102,6 +140,10 @@ struct Shared {
     selections: VecDeque<Selection>,
     feedbacks: VecDeque<FeedbackJob>,
     commits: VecDeque<CommitJob>,
+    /// The latest reply's request key and how sure the model was of its first candidate.
+    auto: Option<(String, Option<AutoTop>)>,
+    /// A request kept alive after its chunk ended with Space, so its answer can still be applied.
+    hold: String,
 }
 
 struct Selection {
@@ -729,11 +771,18 @@ fn worker_loop() {
             // A game answers UI Automation late or never, and has no password field in its chat:
             // asking it would hold every suggestion back.
             let uia_here = if job.game { None } else { uia.as_ref() };
-            let current = lock(mu).wanted == job.key
-                && ((job.from_ime && job.focus == 0) || focused_control().0 == job.focus);
+            let current = {
+                let s = lock(mu);
+                s.wanted == job.key || (!s.hold.is_empty() && s.hold == job.key)
+            } && ((job.from_ime && job.focus == 0) || focused_control().0 == job.focus);
             let password = !current || (!job.game && job_is_password(uia_here, &job, mu, cv));
             if password {
-                lock(mu).latest = Some(Reply { key: job.key, windows: Vec::new(), caret: RECT::default() });
+                {
+                    let mut s = lock(mu);
+                    s.auto = Some((job.key.clone(), None));
+                    s.latest = Some(Reply { key: job.key, windows: Vec::new(), caret: RECT::default() });
+                }
+                cv.notify_all();
                 let window = popup();
                 if !window.is_invalid() {
                     let _ = PostMessageW(Some(window), WM_SUGGEST_REPLY, WPARAM(0), LPARAM(0));
@@ -756,8 +805,18 @@ fn worker_loop() {
                 }
                 None => None,
             };
+            #[cfg(feature = "native-onnx")]
+            let top = native.as_ref().and_then(|b| b.last_top()).map(|t| AutoTop {
+                text: t.text,
+                margin: t.margin,
+                pinned: t.pinned,
+                history: t.history,
+            });
             #[cfg(not(feature = "native-onnx"))]
             let native_candidates: Option<Vec<String>> = None;
+            // The local server reports no scores: nothing is applied by itself through it.
+            #[cfg(not(feature = "native-onnx"))]
+            let top: Option<AutoTop> = None;
             // A local server answers in tens of milliseconds; never let a dead one pile up requests.
             let candidates = native_candidates.unwrap_or_else(|| http(port, "POST", "/chunk", &body, Duration::from_millis(1000))
                 .filter(|(status, _)| *status == 200)
@@ -788,8 +847,12 @@ fn worker_loop() {
             {
                 let mut s = lock(mu);
                 s.last_probe = Some((job.key.clone(), windows.is_empty()));
+                // Only a rating of the candidate that would be shown first.
+                let top = top.filter(|t| windows.first() == Some(&t.text));
+                s.auto = Some((job.key.clone(), top));
                 s.latest = Some(Reply { key: job.key, windows, caret });
             }
+            cv.notify_all();
             let window = popup();
             if !window.is_invalid() {
                 let _ = PostMessageW(Some(window), WM_SUGGEST_REPLY, WPARAM(0), LPARAM(0));
@@ -864,6 +927,7 @@ unsafe extern "system" fn popup_proc(window: HWND, message: u32, wparam: WPARAM,
     match message {
         WM_SUGGEST_REPLY => {
             refresh();
+            crate::hook::suggest_reply_arrived();
             LRESULT(0)
         }
         WM_SUGGEST_PAGE => {
@@ -951,6 +1015,10 @@ fn page_slice(all: &[String], page: usize) -> (Vec<String>, usize, usize) {
 }
 
 fn refresh() {
+    // In automatic mode the model's choice is applied on Space; there is no list to pick from.
+    if state::settings().ai_auto_level > 0 {
+        return;
+    }
     let (reply, slice, page, total) = {
         let mut s = lock(&client().0);
         let Some(reply) = s.latest.clone() else { return };
@@ -1234,7 +1302,10 @@ pub fn hide() {
         s.last_probe = None;
         s.requested_page = 0;
         s.displayed_page = 0;
-        s.queued = None;
+        // A request held for automatic mode still runs after its chunk ended with Space.
+        if !s.queued.as_ref().is_some_and(|q| !s.hold.is_empty() && q.key == s.hold) {
+            s.queued = None;
+        }
     }
     let window = popup();
     if !window.is_invalid() && unsafe { IsWindowVisible(window).as_bool() } {
@@ -1281,6 +1352,34 @@ pub(crate) fn test_empty(run: &SuggestRun) {
     lock(&client().0).wanted = key.clone();
     TEST_SHOWN.with(|s| *s.borrow_mut() = None);
     TEST_EMPTY.with(|s| *s.borrow_mut() = Some(key));
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_AUTO: RefCell<Option<(String, Option<AutoTop>)>> = const { RefCell::new(None) };
+}
+
+/// The model's rating of `run`'s chunk as automatic mode sees it; `None` clears it.
+#[cfg(test)]
+pub(crate) fn test_auto(run: &SuggestRun, top: Option<AutoTop>) {
+    TEST_AUTO.with(|a| *a.borrow_mut() = Some((run.request_key(), top)));
+}
+
+/// The rating for the chunk on screen is still being worked out.
+#[cfg(test)]
+pub(crate) fn test_auto_pending() {
+    TEST_AUTO.with(|a| *a.borrow_mut() = Some(("pending".to_string(), None)));
+}
+
+/// The rating for a held request arrives.
+#[cfg(test)]
+pub(crate) fn test_auto_arrives(key: &str, top: Option<AutoTop>) {
+    TEST_AUTO.with(|a| *a.borrow_mut() = Some((key.to_string(), top)));
+}
+
+#[cfg(test)]
+pub(crate) fn test_auto_clear() {
+    TEST_AUTO.with(|a| *a.borrow_mut() = None);
 }
 
 #[cfg(test)]
@@ -1370,6 +1469,64 @@ fn changed_inner(
         std::thread::Builder::new().name("vimek-suggest".into()).spawn(worker_loop).ok();
     }
     cv.notify_all();
+}
+
+/// The model's answer for the chunk on screen, waiting at most `wait` for it. `Ready(None)` when
+/// no request for this chunk is under way (nothing to wait for) or the model had no rating.
+#[cfg(not(test))]
+pub fn auto_top(run: &SuggestRun, wait: Duration) -> AutoReply {
+    let key = run.request_key();
+    let (mu, cv) = client();
+    let deadline = Instant::now() + wait;
+    let mut s = lock(mu);
+    loop {
+        if let Some((k, top)) = &s.auto {
+            if *k == key {
+                return AutoReply::Ready(top.clone());
+            }
+        }
+        if s.wanted != key && s.hold != key {
+            return AutoReply::Ready(None);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return AutoReply::Pending;
+        }
+        s = cv.wait_timeout(s, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+#[cfg(test)]
+pub fn auto_top(run: &SuggestRun, _wait: Duration) -> AutoReply {
+    let key = run.request_key();
+    TEST_AUTO.with(|a| match a.borrow().as_ref() {
+        Some((k, top)) if *k == key => AutoReply::Ready(top.clone()),
+        Some((k, _)) if k == "pending" => AutoReply::Pending,
+        _ => AutoReply::Ready(None),
+    })
+}
+
+/// The answer for a held request `key`, without waiting: `None` while it is still pending.
+#[cfg(not(test))]
+pub fn auto_ready(key: &str) -> Option<Option<AutoTop>> {
+    let s = lock(&client().0);
+    match &s.auto {
+        Some((k, top)) if k == key => Some(top.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub fn auto_ready(key: &str) -> Option<Option<AutoTop>> {
+    TEST_AUTO.with(|a| match a.borrow().as_ref() {
+        Some((k, top)) if k == key => Some(top.clone()),
+        _ => None,
+    })
+}
+
+/// Keeps the request `key` running after its chunk ended with Space ("" releases it).
+pub fn hold(key: &str) {
+    lock(&client().0).hold = key.to_string();
 }
 
 /// Snapshot an explicit digit choice before the run is replaced. No network on the hook thread.
@@ -1683,6 +1840,20 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_levels_trade_reach_for_certainty() {
+        let top = |margin: f64| AutoTop { text: "xin chào".into(), margin, pinned: false, history: 0.0 };
+        assert!(!auto_applies(0, &top(50.0)));
+        assert!(auto_applies(1, &top(0.6)));
+        assert!(!auto_applies(5, &top(2.9)));
+        assert!(auto_applies(5, &top(3.0)));
+        assert!(!auto_applies(10, &top(7.9)));
+        // Chosen before: needs less. Taken back before: never.
+        assert!(auto_applies(5, &AutoTop { pinned: true, ..top(0.5) }));
+        assert!(!auto_applies(1, &AutoTop { history: -1.0, ..top(50.0) }));
+        assert!(!auto_applies(5, &AutoTop { text: " ".into(), ..top(50.0) }));
+    }
 
     fn native_test_dir(name: &str) -> std::path::PathBuf {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

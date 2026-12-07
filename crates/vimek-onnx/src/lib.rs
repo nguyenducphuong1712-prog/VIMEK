@@ -10,7 +10,7 @@ mod unicode;
 
 use std::path::PathBuf;
 
-pub use pipeline::Backend;
+pub use pipeline::{Backend, TopInfo};
 
 #[derive(Clone, Debug)]
 pub struct Paths {
