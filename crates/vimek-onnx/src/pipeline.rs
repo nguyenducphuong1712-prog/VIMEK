@@ -53,18 +53,52 @@ fn fnv1a_vocab_hash(tokens: &[String]) -> u32 {
     h
 }
 
+/// Each distinct word of the collocation tables once, numbered: the tables hold pairs of numbers.
+/// 450,000 pairs keyed by two owned strings in five tables took about 420 MB; as numbers, a
+/// fraction of that, with the same lookups.
+#[derive(Default)]
+struct Interner {
+    ids: HashMap<Box<str>, u32>,
+    strs: Vec<Box<str>>,
+}
+
+impl Interner {
+    fn intern(&mut self, s: &str) -> u32 {
+        if let Some(&i) = self.ids.get(s) {
+            return i;
+        }
+        let i = self.strs.len() as u32;
+        self.strs.push(s.into());
+        self.ids.insert(s.into(), i);
+        i
+    }
+
+    fn get(&self, s: &str) -> Option<u32> {
+        self.ids.get(s).copied()
+    }
+
+    fn str(&self, i: u32) -> &str {
+        &self.strs[i as usize]
+    }
+
+    fn pair(&self, u: &str, v: &str) -> Option<(u32, u32)> {
+        Some((self.get(u)?, self.get(v)?))
+    }
+}
+
 struct Collocations {
-    pairs: HashMap<(String, String), (f64, f64)>,
-    cased_pairs: HashMap<(String, String), (f64, f64)>,
-    pair_key_stats: HashMap<(String, String), (f64, f64)>,
-    plain_key_counts: HashMap<(String, String), f64>,
+    words: Interner,
+    pairs: HashMap<(u32, u32), (f64, f64)>,
+    cased_pairs: HashMap<(u32, u32), (f64, f64)>,
+    pair_key_stats: HashMap<(u32, u32), (f64, f64)>,
+    plain_key_counts: HashMap<(u32, u32), f64>,
     token_b_prior: HashMap<String, f64>,
     token_kn_cont: HashMap<String, f64>,
     token_kn_alpha: HashMap<String, f64>,
     plain_hash_stats: HashMap<u32, (f64, f64, f64)>,
     desig_heads: HashMap<String, (f64, f64)>,
     desig_plains: HashMap<String, (String, f64)>,
-    by_plain: HashMap<(String, String), Vec<(String, String, f64, f64)>>,
+    by_plain: HashMap<(u32, u32), Vec<(u32, u32, f64, f64)>>,
     ext_vocab: HashMap<String, f64>,
     ext_plains: HashSet<String>,
 }
@@ -86,9 +120,10 @@ impl Collocations {
         id_to_tok.extend(vocab_tokens.iter().cloned());
         let n_vocab = id_to_tok.len();
 
-        let mut cased_pairs: HashMap<(String, String), (f64, f64)> = HashMap::new();
-        let mut ordered_cased: Vec<(String, String)> = Vec::new();
-        let mut raw_key_stats: Vec<(String, String, f64, f64)> = Vec::new();
+        let mut words = Interner::default();
+        let mut cased_pairs: HashMap<(u32, u32), (f64, f64)> = HashMap::new();
+        let mut ordered_cased: Vec<(u32, u32)> = Vec::new();
+        let mut raw_key_stats: Vec<(u32, u32, f64, f64)> = Vec::new();
         let mut desig_heads: HashMap<String, (f64, f64)> = HashMap::new();
         let mut token_b_prior: HashMap<String, f64> = HashMap::new();
         let mut token_kn_cont: HashMap<String, f64> = HashMap::new();
@@ -108,11 +143,11 @@ impl Collocations {
                 let u_id = u16::from_le_bytes([chunk[0], chunk[1]]) as usize;
                 let v_id = u16::from_le_bytes([chunk[2], chunk[3]]) as usize;
                 if u_id < n_vocab && v_id < n_vocab {
-                    let key = (id_to_tok[u_id].clone(), id_to_tok[v_id].clone());
+                    let key = (words.intern(&id_to_tok[u_id]), words.intern(&id_to_tok[v_id]));
                     let pmi = chunk[4] as f64 / 20.0;
                     let cnll = chunk[5] as f64 / 20.0;
                     if !cased_pairs.contains_key(&key) {
-                        ordered_cased.push(key.clone());
+                        ordered_cased.push(key);
                     }
                     cased_pairs.insert(key, (pmi, cnll));
                 }
@@ -146,15 +181,15 @@ impl Collocations {
                 let u_id = u16::from_le_bytes([chunk[0], chunk[1]]) as usize;
                 let v_id = u16::from_le_bytes([chunk[2], chunk[3]]) as usize;
                 if u_id < n_vocab && v_id < n_vocab {
-                    let ut = id_to_tok[u_id].clone();
-                    let vt = id_to_tok[v_id].clone();
+                    let ut = words.intern(&id_to_tok[u_id]);
+                    let vt = words.intern(&id_to_tok[v_id]);
                     let pmi = chunk[4] as f64 / 20.0;
                     let cnll = chunk[5] as f64 / 20.0;
                     let kp_prob = (-(chunk[6] as f64 / 20.0)).exp();
                     let k_cnt = ((chunk[7] as f64 / 20.0).exp() - 1.0).max(0.0);
-                    let key = (ut.clone(), vt.clone());
+                    let key = (ut, vt);
                     if !cased_pairs.contains_key(&key) {
-                        ordered_cased.push(key.clone());
+                        ordered_cased.push(key);
                     }
                     cased_pairs.insert(key, (pmi, cnll));
                     raw_key_stats.push((ut, vt, kp_prob, k_cnt));
@@ -294,7 +329,7 @@ impl Collocations {
                 if e_end < e_start || e_end > n_pairs {
                     return None;
                 }
-                let ut = id_to_tok[u_id].clone();
+                let ut = words.intern(&id_to_tok[u_id]);
                 for e_idx in e_start..e_end {
                     let base = off + e_idx * 8;
                     let v_id = u16::from_le_bytes([raw[base], raw[base + 1]]) as usize;
@@ -306,18 +341,18 @@ impl Collocations {
                         return None;
                     }
                     if v_id < n_all {
-                        let vt = id_to_tok[v_id].clone();
+                        let vt = words.intern(&id_to_tok[v_id]);
                         let pmi = (pmi_q as f64) / 256.0;
                         let cnll = (cnll_q as f64) / 20.0;
-                        let key = (ut.clone(), vt.clone());
+                        let key = (ut, vt);
                         if !cased_pairs.contains_key(&key) {
-                            ordered_cased.push(key.clone());
+                            ordered_cased.push(key);
                         }
                         cased_pairs.insert(key, (pmi, cnll));
                         if u_id >= specials.len() && v_id >= specials.len() {
                             let kp_prob = (-((kp_nll_q as f64) / 20.0)).exp();
                             let k_cnt = (((kcnt_q as f64) / 20.0).exp() - 1.0).max(0.0);
-                            raw_key_stats.push((ut.clone(), vt, kp_prob, k_cnt));
+                            raw_key_stats.push((ut, vt, kp_prob, k_cnt));
                         }
                     }
                 }
@@ -326,17 +361,27 @@ impl Collocations {
             return None;
         }
 
-        let mut pairs: HashMap<(String, String), (f64, f64)> =
+        // Lowercase and unmarked forms of the words, numbered once.
+        let mut lower_of: HashMap<u32, u32> = HashMap::new();
+        let mut lower_id = |words: &mut Interner, w: u32| -> u32 {
+            if let Some(&l) = lower_of.get(&w) {
+                return l;
+            }
+            let l = words.intern(&text::lower(words.str(w)));
+            lower_of.insert(w, l);
+            l
+        };
+        let mut pairs: HashMap<(u32, u32), (f64, f64)> =
             HashMap::with_capacity(cased_pairs.len());
-        let mut ordered_lower: Vec<(String, String)> = Vec::with_capacity(cased_pairs.len());
+        let mut ordered_lower: Vec<(u32, u32)> = Vec::with_capacity(cased_pairs.len());
         for (u, v) in ordered_cased {
-            if let Some(&(pmi, cnll)) = cased_pairs.get(&(u.clone(), v.clone())) {
-                let ul = text::lower(&u);
-                let vl = text::lower(&v);
+            if let Some(&(pmi, cnll)) = cased_pairs.get(&(u, v)) {
+                let ul = lower_id(&mut words, u);
+                let vl = lower_id(&mut words, v);
                 let lkey = (ul, vl);
                 match pairs.get(&lkey).copied() {
                     None => {
-                        ordered_lower.push(lkey.clone());
+                        ordered_lower.push(lkey);
                         pairs.insert(lkey, (pmi, cnll));
                     }
                     Some((p_old, c_old)) => {
@@ -348,20 +393,29 @@ impl Collocations {
             }
         }
 
-        let mut pair_key_stats: HashMap<(String, String), (f64, f64)> =
+        let mut plain_of: HashMap<u32, u32> = HashMap::new();
+        let mut plain_id = |words: &mut Interner, w: u32| -> u32 {
+            if let Some(&p) = plain_of.get(&w) {
+                return p;
+            }
+            let p = words.intern(&text::strip(words.str(w)));
+            plain_of.insert(w, p);
+            p
+        };
+        let mut pair_key_stats: HashMap<(u32, u32), (f64, f64)> =
             HashMap::with_capacity(raw_key_stats.len());
-        let mut plain_key_counts: HashMap<(String, String), f64> = HashMap::new();
+        let mut plain_key_counts: HashMap<(u32, u32), f64> = HashMap::new();
         for (u, v, kp_prob, k_cnt) in raw_key_stats {
-            let ul = text::lower(&u);
-            let vl = text::lower(&v);
-            let lkey = (ul.clone(), vl.clone());
+            let ul = lower_id(&mut words, u);
+            let vl = lower_id(&mut words, v);
+            let lkey = (ul, vl);
             if pair_key_stats
                 .get(&lkey)
                 .is_none_or(|&(old_kp, _)| kp_prob > old_kp)
             {
                 pair_key_stats.insert(lkey, (kp_prob, k_cnt));
             }
-            let pk = (text::strip(&ul), text::strip(&vl));
+            let pk = (plain_id(&mut words, ul), plain_id(&mut words, vl));
             if k_cnt > plain_key_counts.get(&pk).copied().unwrap_or(0.0) {
                 plain_key_counts.insert(pk, k_cnt);
             }
@@ -386,12 +440,11 @@ impl Collocations {
             }
         }
 
-        let mut by_plain: HashMap<(String, String), Vec<(String, String, f64, f64)>> =
-            HashMap::new();
+        let mut by_plain: HashMap<(u32, u32), Vec<(u32, u32, f64, f64)>> = HashMap::new();
         for (u, v) in ordered_lower {
-            if let Some(&(pmi, cnll)) = pairs.get(&(u.clone(), v.clone())) {
-                let pu = text::strip(&u);
-                let pv = text::strip(&v);
+            if let Some(&(pmi, cnll)) = pairs.get(&(u, v)) {
+                let pu = plain_id(&mut words, u);
+                let pv = plain_id(&mut words, v);
                 by_plain
                     .entry((pu, pv))
                     .or_default()
@@ -402,12 +455,14 @@ impl Collocations {
             rows.sort_by(|a, b| {
                 (b.2 - 0.5 * b.3)
                     .total_cmp(&(a.2 - 0.5 * a.3))
-                    .then_with(|| a.0.cmp(&b.0))
-                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| words.str(a.0).cmp(words.str(b.0)))
+                    .then_with(|| words.str(a.1).cmp(words.str(b.1)))
             });
             rows.truncate(8);
+            rows.shrink_to_fit();
         }
         Some(Self {
+            words,
             pairs,
             cased_pairs,
             pair_key_stats,
@@ -436,23 +491,22 @@ impl Collocations {
     }
 
     fn lookup(&self, u: &str, v: &str) -> Option<(f64, f64)> {
-        self.pairs
-            .get(&(text::lower(u), text::lower(v)))
-            .copied()
+        let key = self.words.pair(&text::lower(u), &text::lower(v))?;
+        self.pairs.get(&key).copied()
     }
 
     fn lookup_key_stats(&self, u: &str, v: &str) -> Option<(f64, f64)> {
-        self.pair_key_stats
-            .get(&(text::lower(u), text::lower(v)))
-            .copied()
+        let key = self.words.pair(&text::lower(u), &text::lower(v))?;
+        self.pair_key_stats.get(&key).copied()
     }
 
     fn plain_pair_stats(&self, pu: &str, pv: &str) -> (f64, f64) {
         let pu_l = text::lower(pu);
         let pv_l = text::lower(pv);
         let base = self
-            .plain_key_counts
-            .get(&(pu_l.clone(), pv_l.clone()))
+            .words
+            .pair(&pu_l, &pv_l)
+            .and_then(|key| self.plain_key_counts.get(&key))
             .copied()
             .unwrap_or(0.0);
         if !self.plain_hash_stats.is_empty() {
@@ -489,9 +543,10 @@ impl Collocations {
             text::lower(v)
         };
         if let Some(&(_, cnll)) = self
-            .cased_pairs
-            .get(&(u.to_string(), v.to_string()))
-            .or_else(|| self.pairs.get(&(ul.clone(), vl.clone())))
+            .words
+            .pair(u, v)
+            .and_then(|key| self.cased_pairs.get(&key))
+            .or_else(|| self.words.pair(&ul, &vl).and_then(|key| self.pairs.get(&key)))
         {
             return (-cnll).max(-13.5);
         }
@@ -510,7 +565,7 @@ impl Collocations {
         let pu = text::strip(&ul);
         let pv = text::strip(&vl);
         let prior_prod = (p0_u_lp + p0_v_lp).max(-24.0).exp();
-        if let Some(&(kp_prob, k_cnt)) = self.pair_key_stats.get(&(ul, vl)) {
+        if let Some(&(kp_prob, k_cnt)) = self.words.pair(&ul, &vl).and_then(|key| self.pair_key_stats.get(&key)) {
             let n_tot = k_cnt.max(self.plain_pair_count(&pu, &pv));
             let c_est = kp_prob * n_tot;
             return ((c_est + beta * prior_prod) / (n_tot + beta).max(1e-9))
@@ -542,8 +597,8 @@ impl Collocations {
     fn prefers_upper_designator(&self, prev_word: &str, letter_low: &str) -> bool {
         let pl = text::lower(prev_word);
         let up_l = letter_low.to_ascii_uppercase();
-        let lo_c = self.cased_pairs.get(&(pl.clone(), letter_low.to_string()));
-        let up_c = self.cased_pairs.get(&(pl.clone(), up_l));
+        let lo_c = self.words.pair(&pl, letter_low).and_then(|key| self.cased_pairs.get(&key));
+        let up_c = self.words.pair(&pl, &up_l).and_then(|key| self.cased_pairs.get(&key));
         if let Some(&(up_pmi, _)) = up_c {
             if lo_c.is_none_or(|&(lo_pmi, _)| up_pmi >= lo_pmi - 0.5) {
                 return true;
@@ -558,10 +613,13 @@ impl Collocations {
         false
     }
 
-    fn plain_candidates(&self, pu: &str, pv: &str) -> &[(String, String, f64, f64)] {
-        self.by_plain
-            .get(&(pu.to_ascii_lowercase(), pv.to_ascii_lowercase()))
-            .map_or(&[], Vec::as_slice)
+    fn plain_candidates(&self, pu: &str, pv: &str) -> Vec<(&str, &str, f64, f64)> {
+        self.words
+            .pair(&pu.to_ascii_lowercase(), &pv.to_ascii_lowercase())
+            .and_then(|key| self.by_plain.get(&key))
+            .map_or_else(Vec::new, |rows| {
+                rows.iter().map(|&(u, v, pmi, cnll)| (self.words.str(u), self.words.str(v), pmi, cnll)).collect()
+            })
     }
 }
 
@@ -710,6 +768,32 @@ pub struct TopInfo {
     pub pinned: bool,
     /// Its personal-history bonus (positive: chosen before, negative: taken back).
     pub history: f64,
+}
+
+/// Hands memory freed after loading (the parsed JSON tables, about 70 MB) back to the system
+/// where the allocator keeps it otherwise. Windows' heap gives large free blocks back by itself.
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: glibc's malloc_trim only returns free heap memory to the system.
+        unsafe {
+            malloc_trim(0);
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_PURGE: i32 = -101;
+        // SAFETY: bionic's M_PURGE only releases free memory.
+        unsafe {
+            mallopt(M_PURGE, 0);
+        }
+    }
 }
 
 pub struct Backend {
@@ -1117,6 +1201,8 @@ impl Backend {
             derive_loanword_sets(&lexicon, &extra_foreign, &vn_non_strict);
         let base_syllables = syllables.clone();
         let base_prior_map = prior_map.clone();
+        drop((lex, table));
+        release_freed_memory();
         Ok(Self {
             boundary,
             tagger,
@@ -2942,10 +3028,10 @@ impl Backend {
                             colloc.plain_candidates(&p_low, next_plain)
                         {
                             let ks = colloc.lookup_key_stats(u_f, v_f);
-                            if (*pmi_v >= 1.8 && *cnll_v <= 4.8)
+                            if (pmi_v >= 1.8 && cnll_v <= 4.8)
                                 || ks.is_some_and(|(kp, kc)| kp >= 0.015 && kc >= 12.0)
                             {
-                                forced.insert(u_f.clone());
+                                forced.insert(u_f.to_string());
                             }
                         }
                         if next_plain.len() == 1 && next_plain.as_bytes()[0].is_ascii_lowercase() {
@@ -2959,10 +3045,10 @@ impl Backend {
                             colloc.plain_candidates(prev_plain, &p_low)
                         {
                             let ks = colloc.lookup_key_stats(u_f, v_f);
-                            if (*pmi_v >= 1.8 && *cnll_v <= 4.8)
+                            if (pmi_v >= 1.8 && cnll_v <= 4.8)
                                 || ks.is_some_and(|(kp, kc)| kp >= 0.015 && kc >= 12.0)
                             {
-                                forced.insert(v_f.clone());
+                                forced.insert(v_f.to_string());
                             }
                         }
                     }
@@ -5389,8 +5475,8 @@ impl Backend {
                             let has_disjoint = colloc
                                 .plain_candidates(&pu, &pv)
                                 .iter()
-                                .any(|(u_alt, v_alt, pmi_alt, _)| {
-                                    u_alt != uw && v_alt != vw && *pmi_alt >= 2.2
+                                .any(|&(u_alt, v_alt, pmi_alt, _)| {
+                                    u_alt != uw && v_alt != vw && pmi_alt >= 2.2
                                 });
                             if uw.chars().count() >= 2
                                 && vw.len() == 1

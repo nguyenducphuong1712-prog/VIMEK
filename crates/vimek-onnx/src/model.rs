@@ -13,8 +13,12 @@ pub(crate) fn session(path: &Path, threads: usize) -> Result<Session> {
     let builder = Session::builder()?
         .with_intra_threads(threads)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+    // No memory pattern: it plans the buffers for each input shape it sees and keeps every plan,
+    // and every chunk typed has its own length (300 chunks: 506 MB → 455 MB, same results).
     let mut builder = builder
         .with_inter_threads(1)
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .with_memory_pattern(false)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(builder.commit_from_file(path)?)
 }
