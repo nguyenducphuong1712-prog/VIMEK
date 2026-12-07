@@ -90,6 +90,15 @@ types the chunk back as typed, sends a retraction, and leaves that chunk alone o
 retyping it within the repair window records the person's own text as an override. The local
 server reports no scores, so automatic mode needs the native backend.
 
+A chunk of one plain syllable (letters only, at most 7) that automatic mode leaves as typed is
+read again with the next chunk: while that one is typed, the worker also asks about both without
+the space (`ketnoi`, context before the first) and answers that first. On Space, a two-word answer
+replaces both when its margin reaches the level's threshold plus `LOOK_BACK_EXTRA` (1.0);
+otherwise the chunk is decided alone. Any key but a letter or Space, a take-back, or an applied
+choice ends the look-back. Typed one syllable at a time (2,251 syllables, level 5), right went from
+66.5% to 80.9%, wrong from 5.6% to 7.2%, left unaccented from 27.9% to 12.0% (extra 0: 81.5% /
+8.0%; extra 2: 78.9% / 6.8%). The native backend runs on one thread.
+
 On 2,402 unspaced chunks of 1-4 words (UD Vietnamese-VTB test sentences, context = the sentence
 so far), top-1 was right for 81%. By margin threshold: 0.5 applies 94% of chunks (84% right),
 3 applies 75% (93%), 8 applies 46% (99%). Median answer time on 4 CPU threads: 203 ms.

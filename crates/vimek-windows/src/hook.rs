@@ -54,6 +54,8 @@ struct HookState {
     pending_auto: Option<PendingAuto>,
     /// The chunk the person gave back with Backspace: not applied again on the next Space.
     auto_declined: String,
+    /// A one-syllable chunk automatic mode left as typed: read again together with the next one.
+    left: Option<LeftChunk>,
     /// The control the suggestion run was typed in: a new one starts a new run.
     focus: isize,
     /// `--test-input`: handle only keys carrying the test tag, let physical keys through.
@@ -85,6 +87,24 @@ struct AutoApplied {
     shown_len: usize,
     /// Length of the run's screen right after, to tell whether anything was typed since.
     screen_len: usize,
+}
+
+/// Longest chunk read again with the next one: about one syllable (`nghieng`).
+const LOOK_BACK_MAX: usize = 7;
+
+#[derive(Clone, Debug)]
+struct LeftChunk {
+    /// The chunk as typed.
+    text: String,
+    /// The run's context before it.
+    context: String,
+}
+
+#[derive(Clone, Debug)]
+struct MergeInfo {
+    job: suggest::MergedJob,
+    /// The syllable before the chunk, as typed.
+    prev: String,
 }
 
 #[derive(Clone, Debug)]
@@ -134,6 +154,7 @@ impl HookState {
             auto_applied: None,
             pending_auto: None,
             auto_declined: String::new(),
+            left: None,
             focus: 0,
             test_input,
             browser_probe_on_next_char: false,
@@ -345,6 +366,7 @@ impl HookState {
         self.run.reset();
         self.auto_space = false;
         self.auto_applied = None;
+        self.left = None;
         if self.pending_auto.take().is_some() {
             suggest::hold("");
         }
@@ -376,10 +398,60 @@ impl HookState {
         });
     }
 
-    /// Automatic mode on Space: apply the model's first candidate when it is sure enough.
+    /// The syllable left as typed just before the chunk on screen, still untouched, with the
+    /// request that reads both together; `None` when there is nothing to look back at.
+    fn merge_info(&self) -> Option<MergeInfo> {
+        if self.settings.ai_auto_level == 0 {
+            return None;
+        }
+        let left = self.left.as_ref()?;
+        let window = self.run.window();
+        if window.is_empty() || !window.chars().all(|c| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        if !self.run.screen().ends_with(&format!("{}{} {}", left.context, left.text, window)) {
+            return None;
+        }
+        let raw = format!("{}{}", left.text, window);
+        Some(MergeInfo {
+            job: suggest::MergedJob { key: suggest::merge_key(&left.context, &raw), context: left.context.clone(), raw },
+            prev: left.text.clone(),
+        })
+    }
+
+    /// Puts the model's reading of the syllable before and the chunk in place of both, then a
+    /// space (`ket noi` → `kết nối `).
+    fn apply_merged(&mut self, m: &MergeInfo, top: &suggest::AutoTop) {
+        let window = self.run.window();
+        let typed = format!("{} {}", m.prev, window);
+        let shown = vimek_core::suggest::proper_case(&top.text);
+        // The run reads both as one chunk, so its record of the choice holds both keys.
+        self.run.erase(typed.chars().count());
+        self.run.append_str(&m.job.raw);
+        let (_, prior) = self.run.accept_choice_at(&top.text, &shown, hook_now_ms());
+        if let Some(ov) = prior {
+            self.emit_override(ov);
+        }
+        insights::discard();
+        self.engine.reset();
+        suggest::hide();
+        self.send_change(typed.chars().count(), &format!("{shown} "), None);
+        self.left = None;
+        self.auto_applied = Some(AutoApplied {
+            typed,
+            shown_len: shown.chars().count() + 1,
+            screen_len: self.run.screen().chars().count(),
+        });
+    }
+
+    /// Automatic mode on Space: apply the model's first candidate when it is sure enough, for the
+    /// syllable before together with the chunk if that one was left as typed, else for the chunk.
     /// Returns true when it was applied (the Space is swallowed; VIMEK typed one).
     fn auto_on_space(&mut self) -> bool {
         let level = self.settings.ai_auto_level;
+        let merge = self.merge_info();
+        // Looked back at once at most: whatever happens now, the next chunk starts afresh.
+        self.left = None;
         if level == 0 || !self.suggest_active() || !self.run.ends_in_word() {
             return false;
         }
@@ -391,15 +463,41 @@ impl HookState {
         if key == self.auto_declined {
             return false;
         }
-        match suggest::auto_top(&self.run, AUTO_WAIT) {
+        let window = self.run.window();
+        let (single, merged) = suggest::auto_wait(&self.run, merge.as_ref().map(|m| m.job.key.as_str()), AUTO_WAIT);
+        if let (Some(m), Some(suggest::AutoReply::Ready(Some(top)))) = (&merge, &merged) {
+            let both = format!("{} {}", m.prev, window);
+            if top.text.split_whitespace().count() == 2
+                && suggest::auto_applies_with(level, top, suggest::LOOK_BACK_EXTRA)
+                && top.text.to_lowercase() != both.to_lowercase()
+            {
+                self.apply_merged(m, top);
+                return true;
+            }
+        }
+        // Left as typed: one syllable of plain letters is read again with the next chunk.
+        let keep = |w: &str| {
+            !w.is_empty() && w.chars().count() <= LOOK_BACK_MAX && w.chars().all(|c| c.is_ascii_alphabetic())
+        };
+        match single {
             suggest::AutoReply::Ready(Some(top)) => {
                 if suggest::auto_applies(level, &top) && self.auto_changes_text(&top) {
                     self.apply_auto(&top, false);
                     return true;
                 }
+                if keep(&window) {
+                    self.left = Some(LeftChunk { text: window, context: self.run.context() });
+                }
             }
-            suggest::AutoReply::Ready(None) => {}
+            suggest::AutoReply::Ready(None) => {
+                if keep(&window) {
+                    self.left = Some(LeftChunk { text: window, context: self.run.context() });
+                }
+            }
             suggest::AutoReply::Pending => {
+                if keep(&window) {
+                    self.left = Some(LeftChunk { text: window.clone(), context: self.run.context() });
+                }
                 suggest::hold(&key);
                 self.pending_auto = Some(PendingAuto {
                     key,
@@ -453,6 +551,7 @@ impl HookState {
         }
         self.run.append_str(&a.typed);
         self.auto_declined = self.run.request_key();
+        self.left = None;
         self.engine.reset();
         suggest::hide();
         self.send_change(a.shown_len, &a.typed, None);
@@ -643,6 +742,10 @@ impl HookState {
                 }
             } else {
                 self.auto_applied = None;
+            }
+            // Only letters and Space keep the syllable left as typed next to the chunk.
+            if !matches!(kind, KeyKind::Char(c) if c.is_ascii_alphabetic() || c == ' ') {
+                self.left = None;
             }
             if kind == KeyKind::Char(' ') && mods == 0 && self.auto_on_space() {
                 return true;
@@ -900,7 +1003,8 @@ impl HookState {
                 return;
             }
         }
-        suggest::changed(&self.run, self.game_app, &self.exe);
+        let merged = self.merge_info().map(|m| m.job);
+        suggest::changed_merged(&self.run, self.game_app, &self.exe, merged);
     }
 }
 

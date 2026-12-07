@@ -1920,3 +1920,55 @@ fn an_answer_after_the_space_is_applied_if_nothing_was_typed_since() {
     assert_eq!(f.text(), "xinchao b");
     crate::suggest::test_auto_clear();
 }
+
+fn unsure(text: &str) -> crate::suggest::AutoTop {
+    crate::suggest::AutoTop { margin: 0.5, ..sure(text) }
+}
+
+#[test]
+fn a_syllable_left_as_typed_is_read_again_with_the_next_one() {
+    let mut f = Field::new(auto_settings());
+    f.type_text("ket");
+    crate::suggest::test_auto(&f.hook.run, Some(unsure("kết")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "ket ");
+    f.type_text("noi");
+    crate::suggest::test_auto(&f.hook.run, Some(unsure("nói")));
+    crate::suggest::test_auto_arrives(&crate::suggest::merge_key("", "ketnoi"), Some(sure("kết nối")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "kết nối ");
+    // Backspace gives both back as typed.
+    f.type_text("\u{8}");
+    assert_eq!(f.text(), "ket noi");
+    crate::suggest::test_auto_clear();
+}
+
+#[test]
+fn looking_back_needs_more_certainty_and_stops_at_punctuation() {
+    // Sure enough for one chunk at level 5 (3.0) but not for rewriting the one before (4.0).
+    let mut f = Field::new(auto_settings());
+    f.type_text("ket");
+    crate::suggest::test_auto(&f.hook.run, Some(unsure("kết")));
+    f.type_text(" noi");
+    crate::suggest::test_auto(&f.hook.run, Some(unsure("nói")));
+    crate::suggest::test_auto_arrives(
+        &crate::suggest::merge_key("", "ketnoi"),
+        Some(crate::suggest::AutoTop { margin: 3.5, ..sure("kết nối") }),
+    );
+    f.type_text(" ");
+    assert_eq!(f.text(), "ket noi ");
+    crate::suggest::test_auto_clear();
+    drop(f);
+
+    // A comma in between: the two are not one word.
+    let mut f = Field::new(auto_settings());
+    f.type_text("ket");
+    crate::suggest::test_auto(&f.hook.run, Some(unsure("kết")));
+    f.tap(0xBC); // ,
+    f.type_text(" noi");
+    crate::suggest::test_auto(&f.hook.run, Some(unsure("nói")));
+    crate::suggest::test_auto_arrives(&crate::suggest::merge_key("", "ketnoi"), Some(sure("kết nối")));
+    f.type_text(" ");
+    assert!(!f.text().contains("kết"), "{}", f.text());
+    crate::suggest::test_auto_clear();
+}

@@ -75,6 +75,23 @@ struct Job {
     from_ime: bool,
     /// Foreground executable name (lowercase) when the chunk was typed.
     exe: String,
+    /// Automatic mode: the syllable before the chunk, left as typed, read together with it.
+    merged: Option<MergedJob>,
+}
+
+/// One syllable left as typed plus the chunk after it, asked about together (`ket` + `noi`).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct MergedJob {
+    pub key: String,
+    /// Text before the syllable.
+    pub context: String,
+    /// Both, without the space (`ketnoi`).
+    pub raw: String,
+}
+
+/// Request key of a merged chunk, distinct from any chunk's own key.
+pub fn merge_key(context: &str, raw: &str) -> String {
+    format!("merge\u{1f}{context}\u{1f}{raw}")
 }
 
 #[derive(Clone, Default)]
@@ -113,13 +130,35 @@ const AUTO_MARGINS: [f64; 10] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.
 /// A candidate the person chose before for this input needs this much less.
 const PINNED_RELIEF: f64 = 3.0;
 
+/// Changing the syllable before the chunk as well needs this much more margin: it rewrites text
+/// the person has moved past (typed one syllable at a time over 2,251 syllables at level 5: right
+/// 66.5% → 80.9%, wrong 5.6% → 7.2%; with no extra margin, wrong rose to 8.0%).
+pub const LOOK_BACK_EXTRA: f64 = 1.0;
+
 /// Whether to apply `top` by itself at `level` (0: never).
 pub fn auto_applies(level: u8, top: &AutoTop) -> bool {
+    auto_applies_with(level, top, 0.0)
+}
+
+/// `auto_applies`, needing `extra` more margin.
+pub fn auto_applies_with(level: u8, top: &AutoTop, extra: f64) -> bool {
     if level == 0 || top.text.trim().is_empty() || top.history < -0.25 {
         return false; // off, nothing to apply, or taken back before
     }
-    let need = AUTO_MARGINS[(level.min(10) - 1) as usize] - if top.pinned { PINNED_RELIEF } else { 0.0 };
+    let need = AUTO_MARGINS[(level.min(10) - 1) as usize] + extra - if top.pinned { PINNED_RELIEF } else { 0.0 };
     top.margin >= need
+}
+
+fn remember_auto(s: &mut Shared, key: String, top: Option<AutoTop>) {
+    s.auto.retain(|(k, _)| *k != key);
+    if s.auto.len() >= 8 {
+        s.auto.pop_front();
+    }
+    s.auto.push_back((key, top));
+}
+
+fn recalled_auto(s: &Shared, key: &str) -> Option<Option<AutoTop>> {
+    s.auto.iter().rev().find(|(k, _)| k == key).map(|(_, t)| t.clone())
 }
 
 #[derive(Default)]
@@ -140,8 +179,8 @@ struct Shared {
     selections: VecDeque<Selection>,
     feedbacks: VecDeque<FeedbackJob>,
     commits: VecDeque<CommitJob>,
-    /// The latest reply's request key and how sure the model was of its first candidate.
-    auto: Option<(String, Option<AutoTop>)>,
+    /// Recent replies' request keys and how sure the model was of each first candidate.
+    auto: VecDeque<(String, Option<AutoTop>)>,
     /// A request kept alive after its chunk ended with Space, so its answer can still be applied.
     hold: String,
 }
@@ -300,7 +339,10 @@ fn load_native() -> Option<vimek_onnx::Backend> {
     let weights = directory.join("weights.json");
     let loaded = vimek_onnx::Backend::load(vimek_onnx::Paths {
         boundary: directory.join("boundary"), tagger: directory.join("tagger"), lm: directory.join("lm"),
-        history, weights: weights.is_file().then_some(weights), threads: 4,
+        // One thread: the inputs are a few characters, and splitting them over threads costs more
+        // than it saves (300 chunks on 2 cores: 51 ms median with 1 thread, 84 with 2, 217 with 4;
+        // same candidates).
+        history, weights: weights.is_file().then_some(weights), threads: 1,
     });
     match loaded {
         Ok(backend) => Some(backend),
@@ -779,7 +821,7 @@ fn worker_loop() {
             if password {
                 {
                     let mut s = lock(mu);
-                    s.auto = Some((job.key.clone(), None));
+                    remember_auto(&mut s, job.key.clone(), None);
                     s.latest = Some(Reply { key: job.key, windows: Vec::new(), caret: RECT::default() });
                 }
                 cv.notify_all();
@@ -788,6 +830,17 @@ fn worker_loop() {
                     let _ = PostMessageW(Some(window), WM_SUGGEST_REPLY, WPARAM(0), LPARAM(0));
                 }
                 continue;
+            }
+            // Automatic mode: the syllable left as typed before the chunk, read together with it,
+            // answered first so Space finds both.
+            #[cfg(feature = "native-onnx")]
+            if let (Some(m), Some(b)) = (job.merged.as_ref(), native.as_mut()) {
+                let top = b
+                    .suggest_elastic(&m.context, &m.raw, &m.raw, REQUEST_K)
+                    .ok()
+                    .and_then(|c| b.last_top().filter(|t| c.first() == Some(&t.text)))
+                    .map(|t| AutoTop { text: t.text, margin: t.margin, pinned: t.pinned, history: t.history });
+                remember_auto(&mut lock(mu), m.key.clone(), top);
             }
             let body = elastic_chunk_json(&job.context, &job.screen, &job.raw, REQUEST_K);
             #[cfg(feature = "native-onnx")]
@@ -849,7 +902,7 @@ fn worker_loop() {
                 s.last_probe = Some((job.key.clone(), windows.is_empty()));
                 // Only a rating of the candidate that would be shown first.
                 let top = top.filter(|t| windows.first() == Some(&t.text));
-                s.auto = Some((job.key.clone(), top));
+                remember_auto(&mut s, job.key.clone(), top);
                 s.latest = Some(Reply { key: job.key, windows, caret });
             }
             cv.notify_all();
@@ -1356,30 +1409,35 @@ pub(crate) fn test_empty(run: &SuggestRun) {
 
 #[cfg(test)]
 thread_local! {
-    static TEST_AUTO: RefCell<Option<(String, Option<AutoTop>)>> = const { RefCell::new(None) };
+    /// Replies by request key, and whether the ones not listed are still pending.
+    static TEST_AUTO: RefCell<(Vec<(String, Option<AutoTop>)>, bool)> = const { RefCell::new((Vec::new(), false)) };
 }
 
-/// The model's rating of `run`'s chunk as automatic mode sees it; `None` clears it.
+/// The model's rating of `run`'s chunk as automatic mode sees it.
 #[cfg(test)]
 pub(crate) fn test_auto(run: &SuggestRun, top: Option<AutoTop>) {
-    TEST_AUTO.with(|a| *a.borrow_mut() = Some((run.request_key(), top)));
+    test_auto_arrives(&run.request_key(), top);
 }
 
-/// The rating for the chunk on screen is still being worked out.
+/// Ratings not given yet are still being worked out.
 #[cfg(test)]
 pub(crate) fn test_auto_pending() {
-    TEST_AUTO.with(|a| *a.borrow_mut() = Some(("pending".to_string(), None)));
+    TEST_AUTO.with(|a| a.borrow_mut().1 = true);
 }
 
-/// The rating for a held request arrives.
+/// The rating for request `key` arrives.
 #[cfg(test)]
 pub(crate) fn test_auto_arrives(key: &str, top: Option<AutoTop>) {
-    TEST_AUTO.with(|a| *a.borrow_mut() = Some((key.to_string(), top)));
+    TEST_AUTO.with(|a| {
+        let mut a = a.borrow_mut();
+        a.0.retain(|(k, _)| k != key);
+        a.0.push((key.to_string(), top));
+    });
 }
 
 #[cfg(test)]
 pub(crate) fn test_auto_clear() {
-    TEST_AUTO.with(|a| *a.borrow_mut() = None);
+    TEST_AUTO.with(|a| *a.borrow_mut() = (Vec::new(), false));
 }
 
 #[cfg(test)]
@@ -1434,12 +1492,28 @@ pub fn update_caret(caret: RECT) {
     }
 }
 
+/// Like `changed`, also asking about `merged` (automatic mode's look back at one syllable).
+pub fn changed_merged(run: &SuggestRun, game: bool, exe: &str, merged: Option<MergedJob>) {
+    changed_inner_merged(run, game, exe, None, false, merged);
+}
+
 fn changed_inner(
     run: &SuggestRun,
     game: bool,
     exe: &str,
     ime_caret: Option<RECT>,
     from_ime: bool,
+) {
+    changed_inner_merged(run, game, exe, ime_caret, from_ime, None);
+}
+
+fn changed_inner_merged(
+    run: &SuggestRun,
+    game: bool,
+    exe: &str,
+    ime_caret: Option<RECT>,
+    from_ime: bool,
+    merged: Option<MergedJob>,
 ) {
     if !run.ends_in_word() {
         hide();
@@ -1455,6 +1529,7 @@ fn changed_inner(
         ime_caret,
         from_ime,
         exe: exe.to_string(),
+        merged,
     };
     let (mu, cv) = client();
     let mut s = lock(mu);
@@ -1471,57 +1546,64 @@ fn changed_inner(
     cv.notify_all();
 }
 
-/// The model's answer for the chunk on screen, waiting at most `wait` for it. `Ready(None)` when
-/// no request for this chunk is under way (nothing to wait for) or the model had no rating.
+/// The model's answers for the chunk on screen and, if given, for a merged chunk, waiting at most
+/// `wait` for the chunk's (the merged one is answered first). `Ready(None)` when no request for
+/// the chunk is under way (nothing to wait for) or the model had no rating.
 #[cfg(not(test))]
-pub fn auto_top(run: &SuggestRun, wait: Duration) -> AutoReply {
+pub fn auto_wait(run: &SuggestRun, merged: Option<&str>, wait: Duration) -> (AutoReply, Option<AutoReply>) {
     let key = run.request_key();
     let (mu, cv) = client();
     let deadline = Instant::now() + wait;
     let mut s = lock(mu);
     loop {
-        if let Some((k, top)) = &s.auto {
-            if *k == key {
-                return AutoReply::Ready(top.clone());
-            }
+        let single = recalled_auto(&s, &key);
+        let merged_reply = merged.map(|m| match recalled_auto(&s, m) {
+            Some(top) => AutoReply::Ready(top),
+            None => AutoReply::Pending,
+        });
+        if let Some(top) = single {
+            return (AutoReply::Ready(top), merged_reply.map(|r| if r == AutoReply::Pending { AutoReply::Ready(None) } else { r }));
         }
         if s.wanted != key && s.hold != key {
-            return AutoReply::Ready(None);
+            return (AutoReply::Ready(None), merged_reply.map(|r| if r == AutoReply::Pending { AutoReply::Ready(None) } else { r }));
         }
         let now = Instant::now();
         if now >= deadline {
-            return AutoReply::Pending;
+            return (AutoReply::Pending, merged_reply);
         }
         s = cv.wait_timeout(s, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 
 #[cfg(test)]
-pub fn auto_top(run: &SuggestRun, _wait: Duration) -> AutoReply {
-    let key = run.request_key();
-    TEST_AUTO.with(|a| match a.borrow().as_ref() {
-        Some((k, top)) if *k == key => AutoReply::Ready(top.clone()),
-        Some((k, _)) if k == "pending" => AutoReply::Pending,
-        _ => AutoReply::Ready(None),
-    })
+pub fn auto_wait(run: &SuggestRun, merged: Option<&str>, _wait: Duration) -> (AutoReply, Option<AutoReply>) {
+    let lookup = |key: &str| {
+        TEST_AUTO.with(|a| {
+            let a = a.borrow();
+            match a.0.iter().rev().find(|(k, _)| k == key) {
+                Some((_, top)) => AutoReply::Ready(top.clone()),
+                None if a.1 => AutoReply::Pending,
+                None => AutoReply::Ready(None),
+            }
+        })
+    };
+    (lookup(&run.request_key()), merged.map(lookup))
+}
+
+/// The model's answer for the chunk on screen (`auto_wait` without a merged chunk).
+pub fn auto_top(run: &SuggestRun, wait: Duration) -> AutoReply {
+    auto_wait(run, None, wait).0
 }
 
 /// The answer for a held request `key`, without waiting: `None` while it is still pending.
 #[cfg(not(test))]
 pub fn auto_ready(key: &str) -> Option<Option<AutoTop>> {
-    let s = lock(&client().0);
-    match &s.auto {
-        Some((k, top)) if k == key => Some(top.clone()),
-        _ => None,
-    }
+    recalled_auto(&lock(&client().0), key)
 }
 
 #[cfg(test)]
 pub fn auto_ready(key: &str) -> Option<Option<AutoTop>> {
-    TEST_AUTO.with(|a| match a.borrow().as_ref() {
-        Some((k, top)) if k == key => Some(top.clone()),
-        _ => None,
-    })
+    TEST_AUTO.with(|a| a.borrow().0.iter().rev().find(|(k, _)| k == key).map(|(_, t)| t.clone()))
 }
 
 /// Keeps the request `key` running after its chunk ended with Space ("" releases it).
@@ -1853,6 +1935,10 @@ mod tests {
         assert!(auto_applies(5, &AutoTop { pinned: true, ..top(0.5) }));
         assert!(!auto_applies(1, &AutoTop { history: -1.0, ..top(50.0) }));
         assert!(!auto_applies(5, &AutoTop { text: " ".into(), ..top(50.0) }));
+        // Rewriting the syllable before needs LOOK_BACK_EXTRA more.
+        assert!(auto_applies(5, &top(3.5)));
+        assert!(!auto_applies_with(5, &top(3.5), LOOK_BACK_EXTRA));
+        assert!(auto_applies_with(5, &top(4.0), LOOK_BACK_EXTRA));
     }
 
     fn native_test_dir(name: &str) -> std::path::PathBuf {
