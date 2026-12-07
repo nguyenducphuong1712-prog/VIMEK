@@ -9,6 +9,7 @@ pub fn options() -> Options {
         charset: Charset::Unicode,
         spell_check: true,
         restore_invalid: true,
+        typo_repair: true,
         modern_tone: false,
         quick_telex: false,
         quick_initial: false,

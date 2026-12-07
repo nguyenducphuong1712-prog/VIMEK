@@ -5,7 +5,9 @@ use crate::compose::{compose, keys_for, Rules, Word};
 use crate::letter::{upper, Mark};
 use crate::macros::MacroTable;
 use crate::syllable::{check, split};
+use crate::typo::{self, SyllableCounts};
 use crate::{Charset, InputMethod, Key, Options, Output};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 struct Saved {
@@ -62,6 +64,8 @@ pub struct Engine {
     prefix: Vec<PrefixSegment>,
     token_too_long: bool,
     max_macro_len: usize,
+    /// Syllable frequencies for typo repair; the process-wide table when `None`.
+    counts: Option<Arc<SyllableCounts>>,
 }
 
 impl Engine {
@@ -79,6 +83,7 @@ impl Engine {
             prefix: Vec::new(),
             token_too_long: false,
             max_macro_len: 0,
+            counts: None,
         }
     }
 
@@ -101,6 +106,11 @@ impl Engine {
 
     pub fn macros(&self) -> &MacroTable {
         &self.macros
+    }
+
+    /// Syllable frequencies for this engine's typo repair, instead of the process-wide table.
+    pub fn set_syllable_counts(&mut self, counts: Option<Arc<SyllableCounts>>) {
+        self.counts = counts;
     }
 
     pub fn is_vietnamese(&self) -> bool {
@@ -302,17 +312,7 @@ impl Engine {
     fn word_finished(&self) -> (Vec<char>, Word, String) {
         let mut word = self.word.clone();
         if self.vietnamese && !word.literal {
-            if let Some(s) = split(&word.letters) {
-                let group = &word.letters[s.vowels.clone()];
-                let is_uo = group.len() == 2
-                    && group[0].base == 'u'
-                    && group[0].mark == Mark::Horn
-                    && group[1].base == 'o'
-                    && group[1].mark == Mark::Horn;
-                if is_uo && s.finals.is_empty() {
-                    word.letters[s.vowels.start].mark = Mark::None;
-                }
-            }
+            complete_uo(&mut word);
             let o = &self.options;
             if o.spell_check
                 && o.restore_invalid
@@ -323,8 +323,76 @@ impl Engine {
                 word = Word::literal(&self.keys);
             }
         }
+        if let Some(repaired) = self.repair_typo(&word) {
+            word = repaired;
+        }
         let text = word.render(self.options.modern_tone);
         (self.units(&text), word, text)
+    }
+
+    /// The word with one slip of the fingers undone, when the word as typed is not a valid
+    /// syllable: the most common word a swapped, doubled or missing key could have come from, if
+    /// it is clearly more common than the other candidates and than the keys taken literally.
+    /// Needs syllable counts; without them nothing is repaired.
+    fn repair_typo(&self, word: &Word) -> Option<Word> {
+        let o = &self.options;
+        if !o.typo_repair || !o.spell_check || !self.vietnamese || self.escaped {
+            return None;
+        }
+        // Without syllable counts, English words (`over`, `notes`) cannot be told from slips: off.
+        let counts = self.counts.clone().or_else(typo::installed)?;
+        // Words without a vowel are abbreviations (`ddc` → `đc`): never touched.
+        if !word.letters.iter().any(|l| l.is_vowel()) {
+            return None;
+        }
+        if !word.literal && check(&word.letters, word.tone, true, o.allow_foreign_consonants) {
+            return None;
+        }
+        // A tone or horn undone on purpose by pressing its key twice (`ass` → `as`) gets no
+        // candidates (`typo::candidates`); a doubled `d` undone (`ddid`) is still a slip.
+        let rules = self.rules();
+        let valid = |keys: &[char]| -> Option<Word> {
+            if !typo::one_tone(keys, o.method) {
+                return None;
+            }
+            let mut w = compose(keys, &rules);
+            if w.literal {
+                return None;
+            }
+            complete_uo(&mut w);
+            check(&w.letters, w.tone, true, o.allow_foreign_consonants).then_some(w)
+        };
+        let literal: String = self.keys.iter().collect();
+        let literal_count = counts.get(&literal);
+        if literal_count >= typo::LITERAL_MIN {
+            return None;
+        }
+        let count = |w: &Word| counts.get(&w.render(false)).max(counts.get(&w.render(true)));
+        // Best score per written word (old-style tone placement as the key).
+        let mut scored: Vec<(u32, u32, String, Word)> = Vec::new();
+        for (tier, keys_list) in typo::candidates(&self.keys, o.method, true).into_iter().enumerate() {
+            for keys in keys_list {
+                let Some(w) = valid(&keys) else { continue };
+                let n = count(&w);
+                if n == 0 {
+                    continue;
+                }
+                let score = if tier == 0 { n } else { n / typo::INSERT_DIVISOR };
+                let key = w.render(false).to_lowercase();
+                match scored.iter_mut().find(|e| e.2 == key) {
+                    Some(e) if e.0 >= score => {}
+                    Some(e) => *e = (score, n, key, w),
+                    None => scored.push((score, n, key, w)),
+                }
+            }
+        }
+        scored.sort_by_key(|e| std::cmp::Reverse(e.0));
+        let (score, n, _, w) = scored.first()?.clone();
+        let runner_up = scored.get(1).map_or(0, |e| e.0);
+        let clear = score >= typo::REPAIR_MIN
+            && score >= runner_up.saturating_mul(typo::MARGIN)
+            && n >= literal_count.saturating_mul(typo::OVER_LITERAL);
+        clear.then_some(w)
     }
 
     fn classify_break_macro(&self, c: char, word_unicode: &str) -> BreakMacro {
@@ -523,5 +591,20 @@ impl Engine {
         self.escaped = true;
         let (backspaces, text) = self.change_to(new);
         Output { backspaces, text, pass_key: false }
+    }
+}
+
+/// A word ending in the vowel group `ươ` with no final becomes `uơ` (`thuowr` → `thuở`).
+fn complete_uo(word: &mut Word) {
+    if let Some(s) = split(&word.letters) {
+        let group = &word.letters[s.vowels.clone()];
+        let is_uo = group.len() == 2
+            && group[0].base == 'u'
+            && group[0].mark == Mark::Horn
+            && group[1].base == 'o'
+            && group[1].mark == Mark::Horn;
+        if is_uo && s.finals.is_empty() {
+            word.letters[s.vowels.start].mark = Mark::None;
+        }
     }
 }

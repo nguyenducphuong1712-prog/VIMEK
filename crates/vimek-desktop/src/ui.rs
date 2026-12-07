@@ -881,6 +881,13 @@ impl App {
             app.separator(ui);
             app.toggle_row(
                 ui,
+                "Tự sửa lỗi gõ nhầm phím",
+                "Đảo, thừa hoặc thiếu một phím khi gõ xong một từ: haongf → hoàng, ddid → đi. Cần gói AI (x64).",
+                |s| &mut s.typo_repair,
+            );
+            app.separator(ui);
+            app.toggle_row(
+                ui,
                 "Cho phép phụ âm f, j, w, z",
                 "Coi các phụ âm của từ mượn là hợp lệ.",
                 |s| &mut s.allow_foreign_consonants,

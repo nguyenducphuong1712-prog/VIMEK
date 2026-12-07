@@ -458,6 +458,10 @@ pub fn run(options: Options) -> i32 {
             let _ = WaitForSingleObject(mutex, 0);
         }
         state::init(settings.clone());
+        // Typo repair reads syllable counts from the AI bundle beside VIMEK (x64 packages).
+        vimek_desktop::typo_counts::install_in_background(
+            std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("suggest").join("models"))),
+        );
         theme::allow_dark_menus();
 
         let instance = GetModuleHandleW(None).unwrap_or_default();

@@ -376,6 +376,8 @@ pub fn run(options: Options) -> i32 {
 
     let settings = Settings::load();
     state::init(settings.clone());
+    // Typo repair reads syllable counts from the AI bundle inside the app.
+    vimek_desktop::typo_counts::install_in_background(crate::system::suggest_models_dir());
     state::set_theme(ffi::query_dark_mode(), ffi::query_menu_bar_dark());
     let _ = system::accessibility_trusted(false);
 

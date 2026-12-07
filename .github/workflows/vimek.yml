@@ -17,6 +17,9 @@ env:
   # AI suggestions (Windows x64 & macOS arm64): OmniIME models (release asset of this repository)
   # run natively inside VIMEK through ONNX Runtime.
   SUGGEST_MODELS_TAG: suggest-models-7
+  # The models are a release asset of the upstream repository, so forks build with them too
+  # (the archive hash below is still checked).
+  SUGGEST_MODELS_REPO: dinhgia2106/VIMEK
   SUGGEST_MODELS_FILE: vimek-suggest-models-7.zip
   SUGGEST_MODELS_SHA256: 2615BF8FE8DEA59A43842BDCCFED4626A7A5AD7F03BE92F3A722D441BE81D35D
   ORT_VERSION: 1.24.4
@@ -66,7 +69,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download $env:SUGGEST_MODELS_TAG -p $env:SUGGEST_MODELS_FILE -D .build -R $env:GITHUB_REPOSITORY
+          gh release download $env:SUGGEST_MODELS_TAG -p $env:SUGGEST_MODELS_FILE -D .build -R $env:SUGGEST_MODELS_REPO
           $hash = (Get-FileHash ".build/$env:SUGGEST_MODELS_FILE" -Algorithm SHA256).Hash
           if ($hash -ne $env:SUGGEST_MODELS_SHA256) { throw "Model archive hash $hash does not match." }
           Expand-Archive ".build/$env:SUGGEST_MODELS_FILE" -DestinationPath .build/models
@@ -122,7 +125,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .build
-          gh release download "$SUGGEST_MODELS_TAG" -p "$SUGGEST_MODELS_FILE" -D .build -R "$GITHUB_REPOSITORY"
+          gh release download "$SUGGEST_MODELS_TAG" -p "$SUGGEST_MODELS_FILE" -D .build -R "$SUGGEST_MODELS_REPO"
           hash="$(shasum -a 256 ".build/$SUGGEST_MODELS_FILE" | awk '{print toupper($1)}')"
           if [[ "$hash" != "$SUGGEST_MODELS_SHA256" ]]; then
             echo "Model archive hash $hash does not match." >&2

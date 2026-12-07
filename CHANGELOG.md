@@ -1,5 +1,10 @@
 # Changelog
 
+## Chưa phát hành
+
+- Thêm **Tự sửa lỗi gõ nhầm phím** (Gõ phím > Chính tả, bật sẵn; cần gói AI của bản x64): khi gõ xong một từ mà các phím không tạo thành âm tiết hợp lệ, VIMEK thử lại chuỗi phím với một lần trượt tay được gỡ (hai phím liền nhau bị đảo, một phím bị bấm thừa, hoặc thiếu một phím hay sót) và chọn chữ phổ biến nhất theo bảng tần suất âm tiết `syllables.json` có sẵn trong gói AI: `haongf` → `hoàng`, `hkoong` → `không`, `ddid` → `đi`, `ccuar` → `của`. Chỉ sửa khi phương án tốt nhất vượt rõ các phương án khác; chữ tiếng Anh có trong bảng (`over`, `notes`) và từ viết tắt không nguyên âm (`đc`) giữ nguyên. Không cần thêm từ điển. Trên 6.000 từ tiếng Việt phổ biến (Telex), sửa đúng khoảng 58% lỗi đảo phím và 62% lỗi thừa phím tính theo tần suất dùng, sửa sai ~0,1%; 3/4.911 từ tiếng Anh phổ biến bị đổi. Đánh giá lại được bằng `cargo run --release -p vimek-core --example typo_eval`.
+- Build trên bản fork: workflow tải gói mô hình từ repo gốc (`SUGGEST_MODELS_REPO`), vẫn kiểm tra SHA-256.
+
 ## 1.15.0 (2026-12-05)
 
 - Tích hợp **Continual Evolution v2** & định dạng **`VMCL v4`** (`collocations.bin` đồng bộ với `OmniIME v8`, bảo toàn bảng xác suất Kneser-Ney / `b_prior` / `plain_hash_stats` và bổ sung ID ảo OOV `ext_vocab` mở từ vựng ngoài kho):

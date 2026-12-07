@@ -7,6 +7,7 @@ mod compose;
 mod engine;
 mod letter;
 mod syllable;
+mod typo;
 
 pub mod charset;
 pub mod convert;
@@ -16,6 +17,7 @@ pub mod suggest;
 
 pub use engine::Engine;
 pub use macros::MacroTable;
+pub use typo::{install_syllable_counts, SyllableCounts};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -83,6 +85,8 @@ pub struct Options {
     pub charset: Charset,
     pub spell_check: bool,
     pub restore_invalid: bool,
+    /// Undo one slip of the fingers in a word that is not a valid syllable (`haongf` → `hoàng`).
+    pub typo_repair: bool,
     pub modern_tone: bool,
     pub quick_telex: bool,
     pub quick_initial: bool,
@@ -102,6 +106,7 @@ impl Default for Options {
             charset: Charset::Unicode,
             spell_check: true,
             restore_invalid: true,
+            typo_repair: true,
             modern_tone: false,
             quick_telex: false,
             quick_initial: false,

@@ -197,6 +197,29 @@ When a word ends with the vowel group `ươ` and no final, it becomes `uơ` (`th
 While typing, `ư` followed by a plain `o` gets a horn on the `o` as soon as a final consonant or
 `i`/`u` follows (`dduwongf` → `đường`).
 
+### 5.5 Typo repair
+
+With `typo_repair` (default on), `spell_check` on and Vietnamese mode, a word that is not a
+complete valid syllable when it ends (a break, 6) may be replaced by the word one slip of the
+fingers away. Only the key sequence is edited, then composed by the normal rules:
+
+- tier 1: two neighbouring keys swapped (`haongf` → `hoangf`), or a key pressed twice dropped
+  (`ddid` → `did` → `đi`, `ccuar` → `cuar`);
+- tier 2: one key added that is often left out: `h g w u i n` (VNI: `h g u i n`), or a copy of a
+  neighbouring `a e o d` (Telex), counting for 1/20.
+
+Repair needs syllable counts (`SyllableCounts`, from the AI bundle's `syllables.json`); without
+them nothing is repaired. Candidates must compose without a restore, keep one tone key after the
+first vowel, and form a complete valid syllable. The most common one is used when it occurs at
+least 300 times, three times as often as the next distinct word, and twenty times as often as the
+keys taken literally; keys that already spell a word seen 30 times or more (`over`) are left alone.
+
+A word is never repaired when it has no vowel (`ddc` → `đc`), fewer than 4 or more than 11 keys, a
+key that is not a letter or digit, a doubled tone or horn key (Telex `s f r x j z w`, VNI digits:
+an undo on purpose, `pass`), or no sign of Vietnamese marks (Telex: a tone key last after a vowel,
+a doubled `a e o d`, or `w` after `u o a`; VNI: a digit). Backspace over the following space
+revives the repaired word; with `escape_restores`, Esc then gives back the keys as typed.
+
 ## 6. Word boundaries
 
 Word keys: letters; in Telex also `[ ] { }`; in VNI also digits. In English mode, letters and
@@ -285,6 +308,7 @@ pub struct Options {                // Default: see each field
     pub charset: Charset,           // Unicode
     pub spell_check: bool,          // true
     pub restore_invalid: bool,      // true
+    pub typo_repair: bool,          // true
     pub modern_tone: bool,          // false
     pub quick_telex: bool,          // false
     pub quick_initial: bool,        // false
