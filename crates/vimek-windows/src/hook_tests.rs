@@ -2015,16 +2015,44 @@ fn reading_the_clause_again_can_be_turned_off_and_needs_certainty() {
 }
 
 #[test]
-fn the_clause_starts_again_after_its_mark_and_after_an_edit() {
-    // After a backspace inside the clause, it is not read again.
+fn every_word_of_the_clause_is_read_again_typed_marks_and_edits_included() {
+    // "kết" typed with its marks by hand, "nói" changed by hand midway: all read again.
     let mut f = Field::new(auto_settings());
-    f.type_text("ket");
-    crate::suggest::test_auto(&f.hook.run, Some(sure("kết")));
+    f.type_text("keets");
     f.type_text(" noii\u{8}");
     crate::suggest::test_auto(&f.hook.run, Some(sure("nói")));
     f.type_text(" roi.");
+    assert_eq!(f.text(), "kết nói roi.");
     crate::suggest::test_auto_arrives(&crate::suggest::merge_key("", "ketnoiroi."), Some(sure("kết nối rồi.")));
     f.type_text(" ");
-    assert_eq!(f.text(), "kết nói roi. ");
+    assert_eq!(f.text(), "kết nối rồi. ");
+    crate::suggest::test_auto_clear();
+}
+
+#[test]
+fn a_long_clause_is_read_again_sixteen_words_at_a_time() {
+    let typed = ["ba", "bon", "nam", "sau", "bay", "tam", "chin", "muoi", "mot", "hai", "ba", "bon", "nam", "sau", "bay", "tam"];
+    let marked = "ba bốn năm sáu bảy tám chín mười một hai ba bốn năm sáu bảy tám";
+    let mut f = Field::new(auto_settings());
+    // A mark before: the clause starts after it.
+    f.type_text("xong. ");
+    for (i, w) in typed.iter().enumerate() {
+        f.type_text(w);
+        if i + 1 < typed.len() {
+            f.type_text(" ");
+        }
+    }
+    assert_eq!(f.text(), format!("xong. {}", typed.join(" ")));
+    // At the sixteenth word: read again without waiting for a mark.
+    crate::suggest::test_auto_arrives(&crate::suggest::merge_key("xong. ", &typed.concat()), Some(sure(marked)));
+    f.type_text(" ");
+    assert_eq!(f.text(), format!("xong. {marked} "));
+    // The seventeenth: the last sixteen words, from "bốn" on.
+    f.type_text("chin");
+    let rest = marked.split(' ').skip(1).collect::<Vec<_>>().join(" ");
+    let raw = vimek_core::convert::strip_marks(&format!("{rest}chin").replace(' ', ""));
+    crate::suggest::test_auto_arrives(&crate::suggest::merge_key("xong. ba ", &raw), Some(sure(&format!("{rest} chín"))));
+    f.type_text(" ");
+    assert_eq!(f.text(), format!("xong. {marked} chín "));
     crate::suggest::test_auto_clear();
 }
