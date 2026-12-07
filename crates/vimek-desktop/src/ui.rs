@@ -820,6 +820,15 @@ impl App {
                     app.settings.ai_auto_level = level;
                     app.commit();
                 }
+                if app.settings.ai_auto_level > 0 {
+                    app.separator(ui);
+                    app.toggle_row(
+                        ui,
+                        "Đọc lại cả vế khi gõ dấu câu",
+                        "Khi gõ dấu chấm, phẩy, chấm hỏi…, AI đọc lại cả vế từ dấu câu trước và sửa nếu chắc hơn; chữ phía trước có thể đổi. Bấm Backspace ngay để trả lại.",
+                        |s| &mut s.ai_reread_clause,
+                    );
+                }
                 app.separator(ui);
                 app.toggle_row(
                     ui,

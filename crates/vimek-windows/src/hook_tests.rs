@@ -1972,3 +1972,59 @@ fn looking_back_needs_more_certainty_and_stops_at_punctuation() {
     assert!(!f.text().contains("kết"), "{}", f.text());
     crate::suggest::test_auto_clear();
 }
+
+#[test]
+fn a_punctuation_mark_reads_the_whole_clause_again() {
+    let mut f = Field::new(auto_settings());
+    f.type_text("ket");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("kết")));
+    f.type_text(" noi");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("nói")));
+    f.type_text(" roi.");
+    assert_eq!(f.text(), "kết nói roi.");
+    crate::suggest::test_auto_arrives(&crate::suggest::merge_key("", "ketnoiroi."), Some(sure("kết nối rồi.")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "kết nối rồi. ");
+    // Backspace right after gives back the clause as it was.
+    f.type_text("\u{8}");
+    assert_eq!(f.text(), "kết nói roi.");
+    crate::suggest::test_auto_clear();
+}
+
+#[test]
+fn reading_the_clause_again_can_be_turned_off_and_needs_certainty() {
+    for (settings, margin) in [
+        (Settings { ai_reread_clause: false, ..auto_settings() }, 9.0),
+        (auto_settings(), 3.5), // enough for one chunk at level 5, not for the clause (4.0)
+    ] {
+        let mut f = Field::new(settings);
+        f.type_text("ket");
+        crate::suggest::test_auto(&f.hook.run, Some(sure("kết")));
+        f.type_text(" noi");
+        crate::suggest::test_auto(&f.hook.run, Some(sure("nói")));
+        f.type_text(" roi.");
+        crate::suggest::test_auto_arrives(
+            &crate::suggest::merge_key("", "ketnoiroi."),
+            Some(crate::suggest::AutoTop { margin, ..sure("kết nối rồi.") }),
+        );
+        f.type_text(" ");
+        assert_eq!(f.text(), "kết nói roi. ");
+        crate::suggest::test_auto_clear();
+        drop(f);
+    }
+}
+
+#[test]
+fn the_clause_starts_again_after_its_mark_and_after_an_edit() {
+    // After a backspace inside the clause, it is not read again.
+    let mut f = Field::new(auto_settings());
+    f.type_text("ket");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("kết")));
+    f.type_text(" noii\u{8}");
+    crate::suggest::test_auto(&f.hook.run, Some(sure("nói")));
+    f.type_text(" roi.");
+    crate::suggest::test_auto_arrives(&crate::suggest::merge_key("", "ketnoiroi."), Some(sure("kết nối rồi.")));
+    f.type_text(" ");
+    assert_eq!(f.text(), "kết nói roi. ");
+    crate::suggest::test_auto_clear();
+}

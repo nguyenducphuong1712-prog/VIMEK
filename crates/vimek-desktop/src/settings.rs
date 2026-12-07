@@ -301,6 +301,9 @@ pub struct Settings {
     /// enough: 1 (bold) to 10 (only when nearly certain); 0 shows the numbered list instead.
     /// Backspace right after gives back the keys as typed and teaches the model.
     pub ai_auto_level: u8,
+    /// Automatic mode: at a punctuation mark, read the whole clause typed since the last one
+    /// again and replace it when the model is sure (Backspace right after gives it back).
+    pub ai_reread_clause: bool,
     pub ai_suggest_port: u16,
     // OS IME (TSF on Windows, InputMethodKit on macOS)
     pub ime_enabled: bool,
@@ -350,6 +353,7 @@ impl Default for Settings {
             ai_only: false,
             ai_personalize: true,
             ai_auto_level: 5,
+            ai_reread_clause: true,
             ai_suggest_port: 8765,
             ime_enabled: false,
             ime_underline: true,

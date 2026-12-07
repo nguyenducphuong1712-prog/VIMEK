@@ -99,6 +99,17 @@ choice ends the look-back. Typed one syllable at a time (2,251 syllables, level 
 66.5% to 80.9%, wrong from 5.6% to 7.2%, left unaccented from 27.9% to 12.0% (extra 0: 81.5% /
 8.0%; extra 2: 78.9% / 6.8%). The native backend runs on one thread.
 
+With `ai_reread_clause` (default on), the hook keeps the chunks of the clause typed since the
+last punctuation mark: what is on screen for each and the keys typed. When Space ends a chunk
+ending in `. , ; : ! ?`, the clause (at most 16 words, all plain or marked by automatic mode) is
+asked about as one chunk, its keys joined, while the mark is typed; a reading with as many words
+whose margin reaches the level's threshold plus `REREAD_EXTRA` (1.0) replaces the clause.
+Backspace right after types the clause back as it was. A chunk typed with marks, a take-back,
+or any key but a letter, digit, Space or the clause mark ends the clause for this. Typed one
+syllable at a time (2,251 syllables, level 5, with the one-syllable look-back), right went from
+80.7% to 84.6%, wrong from 7.2% to 6.3%. Looking back two or three syllables instead of one
+added about one point right and 0.4 wrong.
+
 On 2,402 unspaced chunks of 1-4 words (UD Vietnamese-VTB test sentences, context = the sentence
 so far), top-1 was right for 81%. By margin threshold: 0.5 applies 94% of chunks (84% right),
 3 applies 75% (93%), 8 applies 46% (99%). Median answer time on 4 CPU threads: 203 ms.

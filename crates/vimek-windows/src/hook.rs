@@ -56,6 +56,8 @@ struct HookState {
     auto_declined: String,
     /// A one-syllable chunk automatic mode left as typed: read again together with the next one.
     left: Option<LeftChunk>,
+    /// The chunks of the clause typed since the last punctuation mark, for reading it again there.
+    clause: Clause,
     /// The control the suggestion run was typed in: a new one starts a new run.
     focus: isize,
     /// `--test-input`: handle only keys carrying the test tag, let physical keys through.
@@ -98,6 +100,60 @@ struct LeftChunk {
     text: String,
     /// The run's context before it.
     context: String,
+}
+
+/// Longest clause read again: longer ones take the model longer and are rarely all unmarked.
+const REREAD_MAX_WORDS: usize = 16;
+
+/// The marks that end a clause.
+fn ends_clause(window: &str) -> bool {
+    window.ends_with(['.', ',', ';', ':', '!', '?'])
+}
+
+/// One chunk of the clause: what is on screen for it and the keys typed.
+#[derive(Clone, Debug)]
+struct Segment {
+    shown: String,
+    raw: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Clause {
+    /// The run's context before the clause.
+    context: String,
+    segments: Vec<Segment>,
+    /// A chunk the person typed with marks or gave back: the clause is left alone.
+    off: bool,
+}
+
+impl Clause {
+    fn clear(&mut self) {
+        *self = Clause::default();
+    }
+
+    fn push(&mut self, context: String, shown: String, raw: String) {
+        if self.segments.is_empty() {
+            self.context = context;
+        }
+        self.segments.push(Segment { shown, raw });
+    }
+
+    fn shown(&self) -> String {
+        self.segments.iter().map(|s| s.shown.as_str()).collect::<Vec<_>>().join(" ")
+    }
+
+    fn raw(&self) -> String {
+        self.segments.iter().map(|s| s.raw.as_str()).collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RereadInfo {
+    job: suggest::MergedJob,
+    /// The clause as on screen, the chunk being typed included.
+    shown: String,
+    /// Number of words the clause has.
+    words: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -155,6 +211,7 @@ impl HookState {
             pending_auto: None,
             auto_declined: String::new(),
             left: None,
+            clause: Clause::default(),
             focus: 0,
             test_input,
             browser_probe_on_next_char: false,
@@ -367,6 +424,7 @@ impl HookState {
         self.auto_space = false;
         self.auto_applied = None;
         self.left = None;
+        self.clause.clear();
         if self.pending_auto.take().is_some() {
             suggest::hold("");
         }
@@ -419,6 +477,55 @@ impl HookState {
         })
     }
 
+    /// The clause typed since the last punctuation mark, now ending with one, with the request
+    /// that reads it whole; `None` when there is nothing to read again.
+    fn reread_info(&self) -> Option<RereadInfo> {
+        if self.settings.ai_auto_level == 0 || !self.settings.ai_reread_clause || self.clause.off {
+            return None;
+        }
+        let window = self.run.window();
+        if self.clause.segments.is_empty() || !ends_clause(&window) || !window.is_ascii() {
+            return None;
+        }
+        let shown = format!("{} {}", self.clause.shown(), window);
+        if !self.run.screen().ends_with(&format!("{}{}", self.clause.context, shown)) {
+            return None;
+        }
+        let raw = format!("{}{}", self.clause.raw(), window);
+        let words = shown.split_whitespace().count();
+        if words > REREAD_MAX_WORDS {
+            return None;
+        }
+        Some(RereadInfo {
+            job: suggest::MergedJob { key: suggest::merge_key(&self.clause.context, &raw), context: self.clause.context.clone(), raw },
+            shown,
+            words,
+        })
+    }
+
+    /// Puts the model's reading of the whole clause in place of it, then a space.
+    fn apply_reread(&mut self, r: &RereadInfo, top: &suggest::AutoTop) {
+        let shown = vimek_core::suggest::proper_case(&top.text);
+        // The run reads the clause as one chunk, so its record of the choice holds all its keys.
+        self.run.erase(r.shown.chars().count());
+        self.run.append_str(&r.job.raw);
+        let (_, prior) = self.run.accept_choice_at(&top.text, &shown, hook_now_ms());
+        if let Some(ov) = prior {
+            self.emit_override(ov);
+        }
+        insights::discard();
+        self.engine.reset();
+        suggest::hide();
+        self.send_change(r.shown.chars().count(), &format!("{shown} "), None);
+        self.left = None;
+        self.clause.clear();
+        self.auto_applied = Some(AutoApplied {
+            typed: r.shown.clone(),
+            shown_len: shown.chars().count() + 1,
+            screen_len: self.run.screen().chars().count(),
+        });
+    }
+
     /// Puts the model's reading of the syllable before and the chunk in place of both, then a
     /// space (`ket noi` → `kết nối `).
     fn apply_merged(&mut self, m: &MergeInfo, top: &suggest::AutoTop) {
@@ -464,16 +571,56 @@ impl HookState {
             return false;
         }
         let window = self.run.window();
-        let (single, merged) = suggest::auto_wait(&self.run, merge.as_ref().map(|m| m.job.key.as_str()), AUTO_WAIT);
+        let reread = self.reread_info();
+        let mut extras: Vec<&str> = Vec::new();
+        if let Some(r) = &reread {
+            extras.push(&r.job.key);
+        }
+        if let Some(m) = &merge {
+            extras.push(&m.job.key);
+        }
+        let (single, replies) = suggest::auto_wait(&self.run, &extras, AUTO_WAIT);
+        let mut replies = replies.into_iter();
+        let reread_reply = reread.as_ref().and_then(|_| replies.next());
+        let merged = merge.as_ref().and_then(|_| replies.next());
+        let context = self.run.context();
+        // A punctuation mark ends the clause: read it whole first.
+        if ends_clause(&window) {
+            self.clause.clear();
+            if let (Some(r), Some(suggest::AutoReply::Ready(Some(top)))) = (&reread, &reread_reply) {
+                if top.text.split_whitespace().count() == r.words
+                    && suggest::auto_applies_with(level, top, suggest::REREAD_EXTRA)
+                    && top.text.to_lowercase() != r.shown.to_lowercase()
+                {
+                    self.apply_reread(r, top);
+                    return true;
+                }
+            }
+        }
         if let (Some(m), Some(suggest::AutoReply::Ready(Some(top)))) = (&merge, &merged) {
             let both = format!("{} {}", m.prev, window);
             if top.text.split_whitespace().count() == 2
                 && suggest::auto_applies_with(level, top, suggest::LOOK_BACK_EXTRA)
                 && top.text.to_lowercase() != both.to_lowercase()
             {
+                // The syllable before was one chunk of the clause; both are one now.
+                if !ends_clause(&window) {
+                    let prev = self.clause.segments.pop();
+                    let ctx = if self.clause.segments.is_empty() { self.clause.context.clone() } else { String::new() };
+                    let shown = vimek_core::suggest::proper_case(&top.text);
+                    match prev {
+                        Some(_) => self.clause.push(ctx, shown, m.job.raw.clone()),
+                        None => self.clause.off = true,
+                    }
+                }
                 self.apply_merged(m, top);
                 return true;
             }
+        }
+        // The chunk ends the clause or joins it as decided below.
+        let joins = !ends_clause(&window);
+        if joins && !window.is_ascii() {
+            self.clause.off = true; // typed with marks by the person
         }
         // Left as typed: one syllable of plain letters is read again with the next chunk.
         let keep = |w: &str| {
@@ -482,19 +629,33 @@ impl HookState {
         match single {
             suggest::AutoReply::Ready(Some(top)) => {
                 if suggest::auto_applies(level, &top) && self.auto_changes_text(&top) {
+                    if joins {
+                        let shown = vimek_core::suggest::proper_case(&top.text);
+                        self.clause.push(context, shown, window.clone());
+                    }
                     self.apply_auto(&top, false);
                     return true;
+                }
+                if joins {
+                    self.clause.push(context.clone(), window.clone(), window.clone());
                 }
                 if keep(&window) {
                     self.left = Some(LeftChunk { text: window, context: self.run.context() });
                 }
             }
             suggest::AutoReply::Ready(None) => {
+                if joins {
+                    self.clause.push(context.clone(), window.clone(), window.clone());
+                }
                 if keep(&window) {
                     self.left = Some(LeftChunk { text: window, context: self.run.context() });
                 }
             }
             suggest::AutoReply::Pending => {
+                if joins {
+                    // Changed later if the answer is applied; then the clause no longer matches.
+                    self.clause.push(context.clone(), window.clone(), window.clone());
+                }
                 if keep(&window) {
                     self.left = Some(LeftChunk { text: window.clone(), context: self.run.context() });
                 }
@@ -535,6 +696,11 @@ impl HookState {
             self.run.append(' ');
             return;
         }
+        if let Some(last) = self.clause.segments.last_mut() {
+            if last.raw == p.window && last.shown == p.window {
+                last.shown = vimek_core::suggest::proper_case(&top.text);
+            }
+        }
         self.apply_auto(&top, true);
     }
 
@@ -552,6 +718,7 @@ impl HookState {
         self.run.append_str(&a.typed);
         self.auto_declined = self.run.request_key();
         self.left = None;
+        self.clause.clear();
         self.engine.reset();
         suggest::hide();
         self.send_change(a.shown_len, &a.typed, None);
@@ -746,6 +913,10 @@ impl HookState {
             // Only letters and Space keep the syllable left as typed next to the chunk.
             if !matches!(kind, KeyKind::Char(c) if c.is_ascii_alphabetic() || c == ' ') {
                 self.left = None;
+            }
+            // The clause is followed only through letters, Space and the mark that ends it.
+            if !matches!(kind, KeyKind::Char(c) if c.is_alphanumeric() || c == ' ' || ends_clause(&c.to_string())) {
+                self.clause.clear();
             }
             if kind == KeyKind::Char(' ') && mods == 0 && self.auto_on_space() {
                 return true;
@@ -1003,8 +1174,14 @@ impl HookState {
                 return;
             }
         }
-        let merged = self.merge_info().map(|m| m.job);
-        suggest::changed_merged(&self.run, self.game_app, &self.exe, merged);
+        let mut extras: Vec<suggest::MergedJob> = Vec::new();
+        if let Some(r) = self.reread_info() {
+            extras.push(r.job);
+        }
+        if let Some(m) = self.merge_info() {
+            extras.push(m.job);
+        }
+        suggest::changed_merged(&self.run, self.game_app, &self.exe, extras);
     }
 }
 
