@@ -77,6 +77,23 @@ invalid EOS values are rejected. Keep the complete bundle when switching modes s
 and marker files describe the intended configuration.
 The native path remains off after an inference failure until VIMEK restarts.
 
+## Automatic mode
+
+With `ai_auto_level` 1-10 (default 5; 0 keeps the numbered list), no list is shown. When Space
+ends an unspaced chunk, the hook waits up to 150 ms for the native backend's answer
+(`Backend::last_top`: first candidate, its score margin over the best differently-reading
+candidate, whether personal history pins it, and its history bonus). The candidate is applied
+when its margin reaches the level's threshold (0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8; 3 less when pinned),
+it was never taken back (history bonus >= -0.25) and it changes the text. An answer that arrives
+after the space is applied if nothing was typed since. Backspace right after an automatic change
+types the chunk back as typed, sends a retraction, and leaves that chunk alone on the next Space;
+retyping it within the repair window records the person's own text as an override. The local
+server reports no scores, so automatic mode needs the native backend.
+
+On 2,402 unspaced chunks of 1-4 words (UD Vietnamese-VTB test sentences, context = the sentence
+so far), top-1 was right for 81%. By margin threshold: 0.5 applies 94% of chunks (84% right),
+3 applies 75% (93%), 8 applies 46% (99%). Median answer time on 4 CPU threads: 203 ms.
+
 ## Local personal history
 
 In the control panel (**Chung > Học thói quen gõ trên máy**, enabled by default when AI suggestions
