@@ -1,0 +1,174 @@
+package vn.vimek.keyboard
+
+import android.inputmethodservice.InputMethodService
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+
+/**
+ * The keyboard service: keys go through the VIMEK engine (Telex, typo repair for touch screens)
+ * and its answer is applied to the text before the cursor.
+ */
+class VimekIme : InputMethodService(), KeyboardView.Listener {
+
+    private lateinit var engine: Engine
+    private var keyboard: KeyboardView? = null
+    private var vietnamese = true
+    /** Passwords, numbers, phone numbers, addresses: keys go through as typed. */
+    private var plainField = false
+    /** Where the cursor should be after our own edits; -1 when unknown. */
+    private var expectedCursor = -1
+    /** Text is selected (from the last selection update). */
+    private var hasSelection = false
+
+    override fun onCreate() {
+        super.onCreate()
+        engine = Engine(Engine.TELEX)
+        // The syllable counts (2 MB of JSON) are read off the main thread; typo repair starts
+        // once they are in, typing works from the first key.
+        Thread {
+            try {
+                val bytes = assets.open("syllables.json").use { it.readBytes() }
+                Engine.loadCounts(bytes)
+            } catch (_: Exception) {
+                // No table: typing works, typo repair stays off.
+            }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        engine.close()
+        super.onDestroy()
+    }
+
+    override fun onCreateInputView(): View {
+        val view = KeyboardView(this)
+        view.listener = this
+        view.vietnamese = vietnamese
+        keyboard = view
+        return view
+    }
+
+    override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        engine.reset()
+        val cls = attribute.inputType and InputType.TYPE_MASK_CLASS
+        val variation = attribute.inputType and InputType.TYPE_MASK_VARIATION
+        plainField = cls != InputType.TYPE_CLASS_TEXT ||
+            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_URI
+        expectedCursor = attribute.initialSelEnd
+        hasSelection = attribute.initialSelStart != attribute.initialSelEnd
+    }
+
+    override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        val capitalize = (info.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0 &&
+            (info.initialSelStart <= 0)
+        keyboard?.resetLayer(capitalize && !plainField)
+        keyboard?.enterLabel = enterLabel(info)
+        keyboard?.vietnamese = vietnamese && !plainField
+    }
+
+    private fun enterLabel(info: EditorInfo): String? {
+        if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return null
+        return when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_GO -> "Đi"
+            EditorInfo.IME_ACTION_SEARCH -> "Tìm"
+            EditorInfo.IME_ACTION_SEND -> "Gửi"
+            EditorInfo.IME_ACTION_NEXT -> "Tiếp"
+            EditorInfo.IME_ACTION_DONE -> "Xong"
+            else -> null
+        }
+    }
+
+    /** The cursor moved without us (a tap, a paste, another app): the word ends there. */
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        hasSelection = newSelStart != newSelEnd
+        if (hasSelection || (expectedCursor >= 0 && newSelEnd != expectedCursor)) {
+            engine.reset()
+        }
+        expectedCursor = newSelEnd
+    }
+
+    private fun apply(out: Engine.Out, key: String) {
+        val ic = currentInputConnection ?: return
+        ic.beginBatchEdit()
+        if (out.backspaces > 0) ic.deleteSurroundingText(out.backspaces, 0)
+        val typed = out.text + if (out.pass) key else ""
+        if (typed.isNotEmpty()) ic.commitText(typed, 1)
+        ic.endBatchEdit()
+        if (expectedCursor >= 0) {
+            expectedCursor = (expectedCursor - out.backspaces).coerceAtLeast(0) + typed.length
+        }
+    }
+
+    override fun onChar(c: Char) {
+        val ic = currentInputConnection ?: return
+        if (hasSelection) engine.reset() // typing replaces the selection
+        if (plainField || !vietnamese) {
+            ic.commitText(c.toString(), 1)
+            if (expectedCursor >= 0) expectedCursor += 1
+            return
+        }
+        apply(engine.key(c), c.toString())
+    }
+
+    override fun onBackspace() {
+        val ic = currentInputConnection ?: return
+        if (plainField || !vietnamese || hasSelection) {
+            engine.reset()
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            expectedCursor = -1
+            return
+        }
+        val out = engine.backspace()
+        if (out.pass) {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            expectedCursor = -1
+            if (out.backspaces == 0 && out.text.isEmpty()) return
+        }
+        apply(Engine.Out(out.backspaces, false, out.text), "")
+    }
+
+    override fun onEnter() {
+        val ic = currentInputConnection ?: return
+        // A word ending at Enter is finished first (typo repair), then the action or a new line.
+        // A space ends it; it is taken back right after.
+        if (vietnamese && !plainField && !hasSelection) {
+            apply(engine.key(' '), " ")
+            ic.deleteSurroundingText(1, 0)
+            if (expectedCursor > 0) expectedCursor -= 1
+        }
+        engine.reset()
+        val info = currentInputEditorInfo
+        val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+        val noAction = info == null || (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0 ||
+            action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED
+        if (!noAction) {
+            ic.performEditorAction(action)
+        } else {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        }
+        expectedCursor = -1
+    }
+
+    override fun onToggleLanguage() {
+        vietnamese = !vietnamese
+        engine.reset()
+        engine.setVietnamese(vietnamese)
+        keyboard?.vietnamese = vietnamese && !plainField
+    }
+}

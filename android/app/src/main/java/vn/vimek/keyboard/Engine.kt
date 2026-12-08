@@ -1,0 +1,59 @@
+package vn.vimek.keyboard
+
+/**
+ * The VIMEK typing engine (Rust, through JNI): Telex or VNI, with typo repair for touch
+ * screens. Each call says what to do to the text before the cursor.
+ */
+class Engine(method: Int) {
+    /** Delete [backspaces] characters before the cursor, insert [text], then type the key if [pass]. */
+    data class Out(val backspaces: Int, val pass: Boolean, val text: String)
+
+    private var handle: Long = nativeNew(method)
+
+    fun key(c: Char): Out = parse(nativeKey(handle, c.code))
+
+    fun backspace(): Out = parse(nativeBackspace(handle))
+
+    /** The word ends without changing (cursor moved, field changed). */
+    fun reset() = nativeReset(handle)
+
+    fun setVietnamese(on: Boolean) = nativeSetVietnamese(handle, on)
+
+    fun setMethod(method: Int) = nativeSetMethod(handle, method)
+
+    fun close() {
+        if (handle != 0L) {
+            nativeFree(handle)
+            handle = 0L
+        }
+    }
+
+    companion object {
+        const val TELEX = 0
+        const val VNI = 1
+
+        init {
+            System.loadLibrary("vimek_android")
+        }
+
+        private fun parse(s: String?): Out {
+            if (s == null) return Out(0, true, "")
+            val a = s.indexOf(',')
+            val b = s.indexOf(',', a + 1)
+            if (a < 0 || b < 0) return Out(0, true, "")
+            return Out(s.substring(0, a).toIntOrNull() ?: 0, s.substring(a + 1, b) == "1", s.substring(b + 1))
+        }
+
+        /** Reads `syllables.json` (syllable counts for typo repair); returns the forms read. */
+        fun loadCounts(json: ByteArray): Int = nativeLoadCounts(json)
+
+        @JvmStatic private external fun nativeNew(method: Int): Long
+        @JvmStatic private external fun nativeFree(handle: Long)
+        @JvmStatic private external fun nativeSetMethod(handle: Long, method: Int)
+        @JvmStatic private external fun nativeKey(handle: Long, code: Int): String?
+        @JvmStatic private external fun nativeBackspace(handle: Long): String?
+        @JvmStatic private external fun nativeReset(handle: Long)
+        @JvmStatic private external fun nativeSetVietnamese(handle: Long, on: Boolean)
+        @JvmStatic private external fun nativeLoadCounts(json: ByteArray): Int
+    }
+}

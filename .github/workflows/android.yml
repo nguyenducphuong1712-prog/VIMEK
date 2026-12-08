@@ -1,0 +1,77 @@
+name: android
+
+# The Android keyboard: Telex with typo repair for touch screens (no AI). Builds an APK signed
+# with the debug key, to install by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [android]
+    paths:
+      - "android/**"
+      - "crates/vimek-core/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+env:
+  SUGGEST_MODELS_REPO: dinhgia2106/VIMEK
+  SUGGEST_MODELS_TAG: suggest-models-7
+  SUGGEST_MODELS_FILE: vimek-suggest-models-7.zip
+  SUGGEST_MODELS_SHA256: 2615BF8FE8DEA59A43842BDCCFED4626A7A5AD7F03BE92F3A722D441BE81D35D
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Rust for Android
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: Test the engine and the bridge
+        run: |
+          cargo test -p vimek-core
+          cd android/rust && cargo test
+
+      - name: Build the native library
+        working-directory: android/rust
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release
+          ls -la ../app/src/main/jniLibs/*
+
+      - name: Syllable counts (from the VIMEK model bundle, MIT)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .build android/app/src/main/assets
+          gh release download "$SUGGEST_MODELS_TAG" -p "$SUGGEST_MODELS_FILE" -D .build -R "$SUGGEST_MODELS_REPO"
+          echo "${SUGGEST_MODELS_SHA256,,}  .build/$SUGGEST_MODELS_FILE" | sha256sum -c -
+          unzip -p ".build/$SUGGEST_MODELS_FILE" ds-syllable-lm-v8/syllables.json > android/app/src/main/assets/syllables.json
+          unzip -p ".build/$SUGGEST_MODELS_FILE" LICENSE > android/app/src/main/assets/models-LICENSE.txt
+          ls -la android/app/src/main/assets
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build the APK
+        working-directory: android
+        run: |
+          gradle --no-daemon assembleRelease
+          ls -la app/build/outputs/apk/release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VIMEK-Android
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

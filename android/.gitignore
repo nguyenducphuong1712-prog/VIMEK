@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+rust/target/
+local.properties
+# Built or downloaded by the workflow
+app/src/main/jniLibs/
+app/src/main/assets/syllables.json
+app/src/main/assets/models-LICENSE.txt

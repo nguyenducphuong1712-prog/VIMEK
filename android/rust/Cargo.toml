@@ -1,0 +1,25 @@
+[package]
+name = "vimek-android"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license-file = "../../LICENSE"
+description = "JNI bridge between the Android keyboard and the VIMEK typing engine"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vimek-core = { path = "../../crates/vimek-core" }
+jni = { version = "0.21", default-features = false }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Not part of the desktop workspace: built for Android with cargo-ndk.
+[workspace]
