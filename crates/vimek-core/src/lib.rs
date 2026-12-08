@@ -87,6 +87,8 @@ pub struct Options {
     pub restore_invalid: bool,
     /// Undo one slip of the fingers in a word that is not a valid syllable (`haongf` → `hoàng`).
     pub typo_repair: bool,
+    /// Touch keyboard: typo repair also tries a key replaced by the one beside it on its row.
+    pub typo_touch: bool,
     pub modern_tone: bool,
     pub quick_telex: bool,
     pub quick_initial: bool,
@@ -107,6 +109,7 @@ impl Default for Options {
             spell_check: true,
             restore_invalid: true,
             typo_repair: true,
+            typo_touch: false,
             modern_tone: false,
             quick_telex: false,
             quick_initial: false,

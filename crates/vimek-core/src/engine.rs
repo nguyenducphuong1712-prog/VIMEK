@@ -370,7 +370,7 @@ impl Engine {
         let count = |w: &Word| counts.get(&w.render(false)).max(counts.get(&w.render(true)));
         // Best score per written word (old-style tone placement as the key).
         let mut scored: Vec<(u32, u32, String, Word)> = Vec::new();
-        for (tier, keys_list) in typo::candidates(&self.keys, o.method, true).into_iter().enumerate() {
+        for (tier, keys_list) in typo::candidates(&self.keys, o.method, typo::Slips { insertions: true, touch: o.typo_touch }).into_iter().enumerate() {
             for keys in keys_list {
                 let Some(w) = valid(&keys) else { continue };
                 let n = count(&w);

@@ -10,6 +10,7 @@ pub fn options() -> Options {
         spell_check: true,
         restore_invalid: true,
         typo_repair: true,
+        typo_touch: false,
         modern_tone: false,
         quick_telex: false,
         quick_initial: false,

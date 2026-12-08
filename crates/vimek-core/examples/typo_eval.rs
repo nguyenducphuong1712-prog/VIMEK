@@ -34,8 +34,10 @@ fn main() {
         Some("vni") => InputMethod::Vni,
         _ => InputMethod::Telex,
     };
+    // `touch` as the second argument: a touch keyboard (keys beside each other on a row).
+    let typo_touch = std::env::args().nth(2).as_deref() == Some("touch");
     let off = Options { method, typo_repair: false, ..Options::default() };
-    let on = Options { method, typo_repair: true, ..Options::default() };
+    let on = Options { method, typo_repair: true, typo_touch, ..Options::default() };
     let stdout = io::stdout();
     let mut out = stdout.lock();
     for line in io::stdin().lock().lines() {

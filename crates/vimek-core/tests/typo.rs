@@ -10,7 +10,7 @@ fn counts() -> Arc<SyllableCounts> {
         [
             ("hoàng", 146999), ("hoảng", 19490), ("hoang", 14831), ("đi", 900000), ("đì", 300),
             ("không", 1160830), ("của", 1544397), ("cửa", 78975), ("được", 2000000), ("một", 1500000),
-            ("mua", 181387), ("mâu", 9888), ("nghiêng", 20000), ("người", 1800000), ("thể", 508247),
+            ("mua", 181387), ("mâu", 9888), ("là", 3000000), ("được", 2000000), ("nghiêng", 20000), ("người", 1800000), ("thể", 508247),
             ("over", 1173), ("vỏe", 3), ("hóa", 122599), ("chính", 400000),
         ]
         .into_iter()
@@ -100,4 +100,14 @@ fn backspace_then_escape_gives_back_the_keys_as_typed() {
     d.expect("hoàng");
     d.key(Key::Escape);
     d.expect("haongf");
+}
+
+#[test]
+fn touch_keyboards_fix_a_key_beside_the_one_meant() {
+    let touch = || Options { typo_touch: true, ..options() };
+    cases(touch, &[("ciar ", "của "), ("kaf ", "là "), ("sduwowcj ", "được "), ("hpangf ", "hoàng ")]);
+    // A physical keyboard does not.
+    cases(options, &[("ciar ", "ciar ")]);
+    // English and plain words stay.
+    cases(touch, &[("over ", "over "), ("windows ", "windows ")]);
 }

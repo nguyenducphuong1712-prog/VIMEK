@@ -423,6 +423,7 @@ impl Settings {
             spell_check: self.spell_check,
             restore_invalid: self.restore_invalid,
             typo_repair: self.typo_repair,
+            typo_touch: false, // physical keyboards
             modern_tone: self.modern_tone,
             quick_telex: self.quick_telex,
             quick_initial: self.quick_initial,
