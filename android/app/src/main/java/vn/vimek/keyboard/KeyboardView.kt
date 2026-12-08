@@ -15,7 +15,8 @@ import android.view.WindowInsets
 
 /**
  * A plain QWERTY keyboard drawn by hand: letters, a symbols layer, Shift (twice for caps lock),
- * a held letter types the ?123 key at its place, one ?123 character returns to the letters,
+ * a held letter types the ?123 key at its place, one ?123 character returns to the letters
+ * (held ?123: the symbols stay, outlined, until ABC),
  * Backspace that repeats when held, a key that closes the keyboard, and Space that switches Vietnamese/English when held and slid
  * left or right. Several fingers at once: each key fires when its own finger lifts.
  *
@@ -78,8 +79,6 @@ class KeyboardView(context: Context) : View(context) {
         const val DELETE = -5
         const val LANGUAGE = -6
         const val HIDE = -7
-        /** Space under the bottom row, away from the system's own buttons below the keyboard. */
-        const val BOTTOM_DP = 10f
         const val SPACE = 32
         const val REPEAT_START_MS = 400L
         const val REPEAT_EVERY_MS = 50L
@@ -132,6 +131,9 @@ class KeyboardView(context: Context) : View(context) {
     private var splitWanted = true
     private var splitGapPercent = 20
     private var spaceSwipe = true
+    /** Space under the bottom row and on each side, from the settings. */
+    private var bottomSpace = 10 * density
+    private var sideSpace = 0f
     private val gap = 4 * density
     private val stripHeight = STRIP_DP * density
     /** Where each word of the strip is drawn, to find the one tapped. */
@@ -158,6 +160,12 @@ class KeyboardView(context: Context) : View(context) {
     /** Fingers holding a key long enough for its held character, and those that already typed it. */
     private val holdTimers = HashMap<Int, Runnable>()
     private val heldDone = HashSet<Int>()
+    /** ?123 was held: the symbols stay until ABC is pressed. */
+    private var symbolsLocked = false
+    private val lockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.rgb(0x4C, 0xC2, 0x8F)
+    }
 
     /** Keys held down, by pointer id. */
     private val down = HashMap<Int, Key>()
@@ -195,7 +203,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1) + BOTTOM_DP * density).toInt() + systemBottom
+        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1) + bottomSpace).toInt() + systemBottom
         setMeasuredDimension(width, height)
     }
 
@@ -214,6 +222,8 @@ class KeyboardView(context: Context) : View(context) {
         splitWanted = prefs.split
         splitGapPercent = prefs.splitGapPercent
         spaceSwipe = prefs.spaceSwipe
+        bottomSpace = prefs.bottomDp * density
+        sideSpace = prefs.sideDp * density
         methodName = if (prefs.method == Engine.VNI) "VNI" else "Telex"
         // The key beside ?123 closes the keyboard; without the Space slide it switches language.
         for (rows in listOf(letters, symbols)) {
@@ -252,7 +262,7 @@ class KeyboardView(context: Context) : View(context) {
      */
     private fun layout(rows: List<List<Key>>, width: Int) {
         val splitGap = if (split) width * splitGapPercent / 100f else 0f
-        val unit = (width - gap - splitGap) / 10f
+        val unit = (width - 2 * sideSpace - gap - splitGap) / 10f
         rows.forEachIndexed { r, keys ->
             val total = keys.sumOf { it.weight.toDouble() }.toFloat()
             var u = (10f - total) / 2f
@@ -261,8 +271,8 @@ class KeyboardView(context: Context) : View(context) {
                 val left = u
                 val right = u + k.weight
                 val centre = (left + right) / 2f
-                var x0 = gap + left * unit
-                var x1 = gap + right * unit
+                var x0 = sideSpace + gap + left * unit
+                var x1 = sideSpace + gap + right * unit
                 if (split) {
                     if (left < 5f && right > 5f && k.code == SPACE) {
                         x1 += splitGap
@@ -300,6 +310,10 @@ class KeyboardView(context: Context) : View(context) {
                 else -> keyPaint
             }
             canvas.drawRoundRect(k.rect, radius, radius, paint)
+            if (symbolsLocked && k.code == LETTERS) {
+                lockPaint.strokeWidth = 2 * density
+                canvas.drawRoundRect(k.rect, radius, radius, lockPaint)
+            }
             val label = shown(k)
             val p = if (label.length > 2 || k.code == SPACE) smallText else textPaint
             val y = k.rect.centerY() - (p.descent() + p.ascent()) / 2
@@ -364,6 +378,7 @@ class KeyboardView(context: Context) : View(context) {
                         spaceSwiped = false
                         spacePointer = id
                     }
+                    SYMBOLS -> startLock(id, k)
                     else -> if (layer === letters && k.alt != 0) startHold(id, k)
                 }
                 invalidate()
@@ -431,8 +446,14 @@ class KeyboardView(context: Context) : View(context) {
                 }
                 lastShiftTap = now
             }
-            SYMBOLS -> layer = symbols
-            LETTERS -> layer = letters
+            SYMBOLS -> {
+                layer = symbols
+                symbolsLocked = false
+            }
+            LETTERS -> {
+                layer = letters
+                symbolsLocked = false
+            }
             ENTER -> listener?.onEnter()
             LANGUAGE -> listener?.onToggleLanguage()
             HIDE -> listener?.onHide()
@@ -441,8 +462,8 @@ class KeyboardView(context: Context) : View(context) {
                 if (layer === letters && shift > 0) c = c.uppercaseChar()
                 listener?.onChar(c)
                 if (shift == 1 && layer === letters) shift = 0
-                // One character from ?123, then straight back to the letters.
-                if (layer === symbols) layer = letters
+                // One character from ?123, then straight back to the letters (unless ?123 was held).
+                if (layer === symbols && !symbolsLocked) layer = letters
             }
         }
         invalidate()
@@ -457,6 +478,23 @@ class KeyboardView(context: Context) : View(context) {
                 heldDone.add(pointer)
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 listener?.onChar(k.alt.toChar())
+                invalidate()
+            }
+        }
+        holdTimers[pointer] = r
+        mainHandler.postDelayed(r, HOLD_MS)
+    }
+
+    /** Holding ?123 keeps the symbols on (outlined) until ABC is pressed. */
+    private fun startLock(pointer: Int, k: Key) {
+        stopHold(pointer)
+        val r = Runnable {
+            holdTimers.remove(pointer)
+            if (down[pointer] === k) {
+                heldDone.add(pointer)
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                layer = symbols
+                symbolsLocked = true
                 invalidate()
             }
         }
@@ -488,6 +526,7 @@ class KeyboardView(context: Context) : View(context) {
     /** Back to letters, Shift off (a new field). */
     fun resetLayer(capitalize: Boolean) {
         layer = letters
+        symbolsLocked = false
         shift = if (capitalize) 1 else 0
         invalidate()
     }
