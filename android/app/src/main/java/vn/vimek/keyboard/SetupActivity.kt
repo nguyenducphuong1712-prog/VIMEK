@@ -96,11 +96,6 @@ class SetupActivity : Activity() {
             },
         )
         column.addView(
-            slider("Khoảng cách từ mép trái/phải màn hình đến phím", prefs.sideDp, 0, Prefs.MAX_SIDE_DP, " dp") {
-                prefs.sideDp = it
-            },
-        )
-        column.addView(
             toggle(
                 "Tách đôi bàn phím khi màn hình rộng (máy tính bảng, điện thoại xoay ngang từ ${Prefs.WIDE_DP}dp)",
                 prefs.split,

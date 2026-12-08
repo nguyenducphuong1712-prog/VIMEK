@@ -43,8 +43,8 @@ ngay); mỗi phím mất khoảng 11 µs. Thư viện Rust khoảng 0,5 MB mỗi
 - Kiểu gõ Telex hoặc VNI.
 
 - Bật/tắt sửa lỗi gõ nhầm, và sửa cả từ không dấu.
-- Chiều cao phím và cỡ chữ (70–150%); khoảng cách từ mép dưới (0–80 dp) và hai mép bên (0–60 dp)
-  của màn hình đến phím.
+- Chiều cao phím và cỡ chữ (70–150%); khoảng cách từ mép dưới màn hình đến
+  hàng phím cuối (0–80 dp).
 - Tách đôi bàn phím khi màn hình rộng từ 600 dp (máy tính bảng, điện thoại xoay ngang), khoảng
   cách giữa hai nửa 5–50% bề ngang; phím cách kéo dài qua khoảng trống để hai tay đều với tới.
 - Giữ phím cách rồi vuốt trái hoặc phải để đổi Việt ↔ Anh.

@@ -46,11 +46,6 @@ class Prefs(context: Context) {
         get() = p.getInt(BOTTOM, 10).coerceIn(0, MAX_BOTTOM_DP)
         set(v) = p.edit().putInt(BOTTOM, v.coerceIn(0, MAX_BOTTOM_DP)).apply()
 
-    /** Space (dp) between each side of the screen and the keys (0–60). */
-    var sideDp: Int
-        get() = p.getInt(SIDE, 0).coerceIn(0, MAX_SIDE_DP)
-        set(v) = p.edit().putInt(SIDE, v.coerceIn(0, MAX_SIDE_DP)).apply()
-
     /** Hold Space and slide left or right to switch Vietnamese/English. */
     var spaceSwipe: Boolean
         get() = p.getBoolean(SPACE_SWIPE, true)
@@ -60,7 +55,6 @@ class Prefs(context: Context) {
         const val MIN_PERCENT = 70
         const val MAX_PERCENT = 150
         const val MAX_BOTTOM_DP = 80
-        const val MAX_SIDE_DP = 60
         const val MIN_GAP = 5
         const val MAX_GAP = 50
         /** Screens at least this wide (dp) count as wide. */
@@ -74,6 +68,5 @@ class Prefs(context: Context) {
         private const val SPLIT_GAP = "split_gap_percent"
         private const val SPACE_SWIPE = "space_swipe"
         private const val BOTTOM = "bottom_dp"
-        private const val SIDE = "side_dp"
     }
 }

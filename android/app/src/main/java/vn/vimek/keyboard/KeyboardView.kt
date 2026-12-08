@@ -131,9 +131,8 @@ class KeyboardView(context: Context) : View(context) {
     private var splitWanted = true
     private var splitGapPercent = 20
     private var spaceSwipe = true
-    /** Space under the bottom row and on each side, from the settings. */
+    /** Space under the bottom row, from the settings. */
     private var bottomSpace = 10 * density
-    private var sideSpace = 0f
     private val gap = 4 * density
     private val stripHeight = STRIP_DP * density
     /** Where each word of the strip is drawn, to find the one tapped. */
@@ -223,7 +222,6 @@ class KeyboardView(context: Context) : View(context) {
         splitGapPercent = prefs.splitGapPercent
         spaceSwipe = prefs.spaceSwipe
         bottomSpace = prefs.bottomDp * density
-        sideSpace = prefs.sideDp * density
         methodName = if (prefs.method == Engine.VNI) "VNI" else "Telex"
         // The key beside ?123 closes the keyboard; without the Space slide it switches language.
         for (rows in listOf(letters, symbols)) {
@@ -262,7 +260,7 @@ class KeyboardView(context: Context) : View(context) {
      */
     private fun layout(rows: List<List<Key>>, width: Int) {
         val splitGap = if (split) width * splitGapPercent / 100f else 0f
-        val unit = (width - 2 * sideSpace - gap - splitGap) / 10f
+        val unit = (width - gap - splitGap) / 10f
         rows.forEachIndexed { r, keys ->
             val total = keys.sumOf { it.weight.toDouble() }.toFloat()
             var u = (10f - total) / 2f
@@ -271,8 +269,8 @@ class KeyboardView(context: Context) : View(context) {
                 val left = u
                 val right = u + k.weight
                 val centre = (left + right) / 2f
-                var x0 = sideSpace + gap + left * unit
-                var x1 = sideSpace + gap + right * unit
+                var x0 = gap + left * unit
+                var x1 = gap + right * unit
                 if (split) {
                     if (left < 5f && right > 5f && k.code == SPACE) {
                         x1 += splitGap
