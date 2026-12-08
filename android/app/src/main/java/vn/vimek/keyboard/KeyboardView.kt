@@ -15,6 +15,7 @@ import android.view.WindowInsets
 
 /**
  * A plain QWERTY keyboard drawn by hand: letters, a symbols layer, Shift (twice for caps lock),
+ * a held letter types the ?123 key at its place, one ?123 character returns to the letters,
  * Backspace that repeats when held, a key that closes the keyboard, and Space that switches Vietnamese/English when held and slid
  * left or right. Several fingers at once: each key fires when its own finger lifts.
  *
@@ -65,6 +66,8 @@ class KeyboardView(context: Context) : View(context) {
 
     private class Key(val label: String, var code: Int, val weight: Float = 1f) {
         val rect = RectF()
+        /** Typed when the key is held: the key at the same place on the ?123 layer; 0 for none. */
+        var alt = 0
     }
 
     private companion object {
@@ -87,6 +90,9 @@ class KeyboardView(context: Context) : View(context) {
         const val BASE_SMALL_DP = 14f
         const val STRIP_DP = 40f
         const val BASE_STRIP_DP = 17f
+        const val BASE_HINT_DP = 11f
+        /** Holding a letter this long types its ?123 character. */
+        const val HOLD_MS = 350L
         const val ROWS = 5
         const val DOUBLE_TAP_MS = 300L
     }
@@ -144,6 +150,14 @@ class KeyboardView(context: Context) : View(context) {
     }
     private val smallText = Paint(textPaint).apply { textSize = 14 * density }
     private val stripText = Paint(textPaint).apply { textSize = 17 * density }
+    /** The held character, small in the corner of a letter key. */
+    private val hintText = Paint(textPaint).apply {
+        textSize = BASE_HINT_DP * density
+        color = Color.rgb(0xA8, 0xAD, 0xB8)
+    }
+    /** Fingers holding a key long enough for its held character, and those that already typed it. */
+    private val holdTimers = HashMap<Int, Runnable>()
+    private val heldDone = HashSet<Int>()
 
     /** Keys held down, by pointer id. */
     private val down = HashMap<Int, Key>()
@@ -196,6 +210,7 @@ class KeyboardView(context: Context) : View(context) {
         textPaint.textSize = BASE_TEXT_DP * density * font
         smallText.textSize = BASE_SMALL_DP * density * font
         stripText.textSize = BASE_STRIP_DP * density * font
+        hintText.textSize = BASE_HINT_DP * density * font
         splitWanted = prefs.split
         splitGapPercent = prefs.splitGapPercent
         spaceSwipe = prefs.spaceSwipe
@@ -213,7 +228,22 @@ class KeyboardView(context: Context) : View(context) {
         split = splitWanted && width / density >= Prefs.WIDE_DP
         layout(letters, width)
         layout(symbols, width)
+        findAlts()
     }
+
+    /** Each letter key's held character: the ?123 key on the same row nearest to it. */
+    private fun findAlts() {
+        letters.forEachIndexed { r, row ->
+            val under = symbols.getOrNull(r)?.filter { isChar(it) } ?: emptyList()
+            for (k in row) {
+                if (!isChar(k)) continue
+                val near = under.minByOrNull { kotlin.math.abs(it.rect.centerX() - k.rect.centerX()) }
+                k.alt = if (near != null && near.code != k.code) near.code else 0
+            }
+        }
+    }
+
+    private fun isChar(k: Key) = k.code > 0 && k.code != SPACE
 
     /**
      * Rows are ten units wide; shorter rows are centred (the second letter row sits half a key
@@ -274,6 +304,11 @@ class KeyboardView(context: Context) : View(context) {
             val p = if (label.length > 2 || k.code == SPACE) smallText else textPaint
             val y = k.rect.centerY() - (p.descent() + p.ascent()) / 2
             canvas.drawText(label, k.rect.centerX(), y, p)
+            if (layer === letters && k.alt != 0) {
+                val hx = k.rect.right - hintText.textSize * 0.6f
+                val hy = k.rect.top + hintText.textSize * 1.1f
+                canvas.drawText(k.alt.toChar().toString(), hx, hy, hintText)
+            }
         }
     }
 
@@ -329,6 +364,7 @@ class KeyboardView(context: Context) : View(context) {
                         spaceSwiped = false
                         spacePointer = id
                     }
+                    else -> if (layer === letters && k.alt != 0) startHold(id, k)
                 }
                 invalidate()
             }
@@ -349,6 +385,8 @@ class KeyboardView(context: Context) : View(context) {
                     if (old.code == DELETE || old.code == SPACE) continue
                     val k = keyAt(e.getX(p), e.getY(p)) ?: continue
                     if (k !== old && k.code != DELETE) {
+                        // Slid off the key: no held character.
+                        stopHold(pid)
                         down[pid] = k
                         invalidate()
                     }
@@ -356,11 +394,15 @@ class KeyboardView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val k = down.remove(id)
-                if (k != null) release(k)
+                val held = heldDone.remove(id)
+                stopHold(id)
+                if (k != null && !held) release(k)
                 invalidate()
             }
             MotionEvent.ACTION_CANCEL -> {
                 down.clear()
+                for (pid in holdTimers.keys.toList()) stopHold(pid)
+                heldDone.clear()
                 stopRepeat()
                 spaceSwiped = false
                 spacePointer = -1
@@ -399,9 +441,31 @@ class KeyboardView(context: Context) : View(context) {
                 if (layer === letters && shift > 0) c = c.uppercaseChar()
                 listener?.onChar(c)
                 if (shift == 1 && layer === letters) shift = 0
+                // One character from ?123, then straight back to the letters.
+                if (layer === symbols) layer = letters
             }
         }
         invalidate()
+    }
+
+    /** After [HOLD_MS] on a letter, its ?123 character is typed instead of the letter. */
+    private fun startHold(pointer: Int, k: Key) {
+        stopHold(pointer)
+        val r = Runnable {
+            holdTimers.remove(pointer)
+            if (down[pointer] === k) {
+                heldDone.add(pointer)
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                listener?.onChar(k.alt.toChar())
+                invalidate()
+            }
+        }
+        holdTimers[pointer] = r
+        mainHandler.postDelayed(r, HOLD_MS)
+    }
+
+    private fun stopHold(pointer: Int) {
+        holdTimers.remove(pointer)?.let { mainHandler.removeCallbacks(it) }
     }
 
     private fun startRepeat() {

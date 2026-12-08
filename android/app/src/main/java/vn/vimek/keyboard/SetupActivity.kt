@@ -110,7 +110,8 @@ class SetupActivity : Activity() {
         column.addView(EditText(this).apply { hint = "Gõ thử ở đây" })
         column.addView(
             text(
-                "Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh; phím ▼ cạnh ?123 để ẩn bàn phím (tắt kiểu " +
+                "Giữ một phím chữ để gõ ký tự in nhỏ ở góc phím (ký tự cùng chỗ trên bảng ?123); gõ một ký tự " +
+                    "trên bảng ?123 thì tự quay về bảng chữ. Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh; phím ▼ cạnh ?123 để ẩn bàn phím (tắt kiểu " +
                     "vuốt thì phím đó thành 🌐 đổi Việt/Anh). Ô mật khẩu, số, email và địa chỉ web được gõ thẳng, " +
                     "không qua Telex.",
                 14f,

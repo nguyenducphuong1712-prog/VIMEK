@@ -37,6 +37,8 @@ ngay); mỗi phím mất khoảng 11 µs. Thư viện Rust khoảng 0,5 MB mỗi
 ## Bàn phím và cài đặt
 
 - Hàng phím số luôn ở trên cùng (với VNI đó cũng là các phím dấu).
+- Giữ một phím chữ để gõ ký tự ở cùng chỗ trên bảng ?123 (hiện nhỏ ở góc phím); gõ một ký tự
+  trên bảng ?123 thì tự quay về bảng chữ.
 - Kiểu gõ Telex hoặc VNI.
 
 - Bật/tắt sửa lỗi gõ nhầm, và sửa cả từ không dấu.
