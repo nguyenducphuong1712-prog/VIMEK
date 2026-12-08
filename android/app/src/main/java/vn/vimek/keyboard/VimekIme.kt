@@ -17,7 +17,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
     private var keyboard: KeyboardView? = null
     private var vietnamese = true
     private var method = Engine.TELEX
-    /** Passwords, numbers, phone numbers, addresses: keys go through as typed. */
+    /** Passwords, numbers, phone numbers, email addresses: keys go through as typed. */
     private var plainField = false
     /** Where the cursor should be after our own edits; -1 when unknown. */
     private var expectedCursor = -1
@@ -95,8 +95,9 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
             variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
             variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
-            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
-            variation == InputType.TYPE_TEXT_VARIATION_URI
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        // Address bars (Chrome's) are web addresses and searches alike: Vietnamese works there,
+        // and the Space slide switches to English for an address.
         expectedCursor = attribute.initialSelEnd
         hasSelection = attribute.initialSelStart != attribute.initialSelEnd
     }

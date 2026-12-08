@@ -144,7 +144,7 @@ class SetupActivity : Activity() {
             text(
                 "Giữ một phím chữ để gõ ký tự in nhỏ ở góc phím (ký tự cùng chỗ trên bảng ?123); gõ một ký tự " +
                     "trên bảng ?123 thì tự quay về bảng chữ. Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh (tắt kiểu " +
-                    "vuốt thì có phím 🌐 cạnh ⇧). Ẩn bàn phím bằng nút ⌄ hoặc Back của Android. Ô mật khẩu, số, email và địa chỉ web được gõ thẳng, " +
+                    "vuốt thì có phím 🌐 cạnh ⇧). Ẩn bàn phím bằng nút ⌄ hoặc Back của Android. Ô mật khẩu, số và email được gõ thẳng, " +
                     "không qua Telex.",
                 14f,
             ),

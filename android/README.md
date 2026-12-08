@@ -76,6 +76,7 @@ cả với bảng thật; rồi `gradle assembleRelease`.
 1. Cài APK (cho phép cài từ nguồn không xác định).
 2. Mở ứng dụng "VIMEK Bàn phím", bấm "Mở cài đặt bàn phím" và bật VIMEK, rồi "Chọn bàn phím".
 3. Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh (tắt kiểu vuốt trong cài đặt thì có phím 🌐 cạnh ⇧).
-   Ẩn bàn phím bằng nút ⌄ hoặc Back của Android. Phím ?123 ở cạnh Z, Shift ở góc dưới bên trái. Ô mật khẩu, số, email, địa chỉ web gõ thẳng.
+   Ẩn bàn phím bằng nút ⌄ hoặc Back của Android. Phím ?123 ở cạnh Z, Shift ở góc dưới bên trái. Ô mật khẩu, số, email gõ thẳng; thanh địa chỉ (Chrome) gõ được tiếng Việt. Phím , và . rộng gấp gần
+   rưỡi đến gấp đôi, phím cách hẹp lại.
 
 Mã chịu giấy phép PolyForm Noncommercial của VIMEK: dùng và chia sẻ phi thương mại.

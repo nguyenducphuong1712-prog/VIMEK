@@ -102,7 +102,10 @@ class KeyboardView(context: Context) : View(context) {
      */
     private fun bottom(first: List<Key>, language: Boolean): List<Key> =
         first + (if (language) listOf(Key("🌐", LANGUAGE)) else emptyList()) + listOf(
-            Key(",", ','.code), Key(" ", SPACE, if (language) 4f else 5f), Key(".", '.'.code),
+            // Comma and full stop wide: the thumb bends to reach them.
+            Key(",", ','.code, if (language) 1.5f else 1.75f),
+            Key(" ", SPACE, if (language) 3f else 3.5f),
+            Key(".", '.'.code, if (language) 1.5f else 1.75f),
             Key("⏎", ENTER, 1.5f),
         )
 
