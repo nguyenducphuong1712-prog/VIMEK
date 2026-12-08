@@ -102,7 +102,7 @@ fn toggles(method: InputMethod, c: char) -> bool {
 /// key last (`haongf`), a doubled vowel or `d` (`ddid`), or a horn or breve key right after its
 /// vowel. With VNI, any digit. Plain letters (`khuan`, abbreviations) and English, where `s`, `r`
 /// and `f` sit inside words (`also`, `first`), are left as typed.
-fn wants_marks(keys: &[char], method: InputMethod) -> bool {
+pub fn wants_marks(keys: &[char], method: InputMethod) -> bool {
     if method == InputMethod::Vni {
         return keys.iter().any(|c| c.is_ascii_digit());
     }
@@ -182,6 +182,9 @@ pub(crate) struct Slips {
     /// 5,934 correctly typed Vietnamese words; with it, 12 and none, for 49.9% of slips fixed
     /// instead of 60.7% (weighted by use).
     pub touch: bool,
+    /// Words without any sign of Vietnamese marks (`nma`, `thro`) are tried as well: only for a
+    /// caller that weighs them with the words around them.
+    pub plain: bool,
 }
 
 /// Edited key sequences, most likely slip first. Empty when the keys should not be repaired.
@@ -191,7 +194,7 @@ pub(crate) fn candidates(keys: &[char], method: InputMethod, slips: Slips) -> Ve
     if !(min..=MAX_KEYS).contains(&n) || has_doubled_toggle(keys, method) {
         return Vec::new();
     }
-    if keys.iter().any(|c| !c.is_ascii_alphanumeric()) || !wants_marks(keys, method) {
+    if keys.iter().any(|c| !c.is_ascii_alphanumeric()) || (!slips.plain && !wants_marks(keys, method)) {
         return Vec::new();
     }
 
@@ -271,22 +274,22 @@ mod tests {
 
     #[test]
     fn deliberate_undo_and_odd_lengths_are_left_alone() {
-        assert!(candidates(&keys("pass"), InputMethod::Telex, Slips { insertions: true, touch: false }).is_empty());
-        assert!(candidates(&keys("a11"), InputMethod::Vni, Slips { insertions: true, touch: false }).is_empty());
-        assert!(candidates(&keys("abs"), InputMethod::Telex, Slips { insertions: true, touch: false }).is_empty());
-        assert!(candidates(&keys("khuan"), InputMethod::Telex, Slips { insertions: true, touch: false }).is_empty());
-        assert!(candidates(&keys("abcdefghijkl"), InputMethod::Telex, Slips { insertions: true, touch: false }).is_empty());
+        assert!(candidates(&keys("pass"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
+        assert!(candidates(&keys("a11"), InputMethod::Vni, Slips { insertions: true, touch: false, plain: false }).is_empty());
+        assert!(candidates(&keys("abs"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
+        assert!(candidates(&keys("khuan"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
+        assert!(candidates(&keys("abcdefghijkl"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
     }
 
     #[test]
     fn insertions_keep_case() {
-        let tiers = candidates(&keys("NGIEENGS"), InputMethod::Telex, Slips { insertions: true, touch: false });
+        let tiers = candidates(&keys("NGIEENGS"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false });
         assert!(tiers[1].contains(&keys("NGHIEENGS")));
     }
 
     #[test]
     fn touch_tries_the_keys_beside() {
-        let tiers = candidates(&keys("tpis"), InputMethod::Telex, Slips { insertions: false, touch: true });
+        let tiers = candidates(&keys("tpis"), InputMethod::Telex, Slips { insertions: false, touch: true, plain: false });
         assert!(tiers[0].contains(&keys("tois")));
         assert_eq!(row_neighbours('a'), vec!['s']);
         assert_eq!(row_neighbours('S'), vec!['A', 'D']);

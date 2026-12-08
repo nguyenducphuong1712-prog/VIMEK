@@ -1,6 +1,6 @@
 name: android
 
-# The Android keyboard: Telex with typo repair for touch screens (no AI). Builds an APK signed
+# The Android keyboard: Telex with typo repair for touch screens from syllable tables (no AI). Builds an APK signed
 # with the debug key, to install by hand.
 on:
   workflow_dispatch:
@@ -37,28 +37,35 @@ jobs:
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
           cargo install cargo-ndk --locked
 
+      - name: Tables for typo repair (from the VIMEK model bundle, MIT)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .build/lm android/app/src/main/assets
+          gh release download "$SUGGEST_MODELS_TAG" -p "$SUGGEST_MODELS_FILE" -D .build -R "$SUGGEST_MODELS_REPO"
+          echo "${SUGGEST_MODELS_SHA256,,}  .build/$SUGGEST_MODELS_FILE" | sha256sum -c -
+          for f in syllables.json config.json collocations.bin; do
+            unzip -p ".build/$SUGGEST_MODELS_FILE" "ds-syllable-lm-v8/$f" > ".build/lm/$f"
+          done
+          A=android/app/src/main/assets
+          cp .build/lm/syllables.json "$A/syllables.json"
+          cp .build/lm/config.json "$A/lm_config.json"
+          cp .build/lm/collocations.bin "$A/collocations.bin"
+          unzip -p ".build/$SUGGEST_MODELS_FILE" LICENSE > "$A/models-LICENSE.txt"
+          ls -la "$A"
+
       - name: Test the engine and the bridge
         run: |
           cargo test -p vimek-core
-          cd android/rust && cargo test
+          cd android/rust && VIMEK_LM_DIR="$GITHUB_WORKSPACE/.build/lm" cargo test -- --nocapture
 
       - name: Build the native library
         working-directory: android/rust
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release
           ls -la ../app/src/main/jniLibs/*
-
-      - name: Syllable counts (from the VIMEK model bundle, MIT)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p .build android/app/src/main/assets
-          gh release download "$SUGGEST_MODELS_TAG" -p "$SUGGEST_MODELS_FILE" -D .build -R "$SUGGEST_MODELS_REPO"
-          echo "${SUGGEST_MODELS_SHA256,,}  .build/$SUGGEST_MODELS_FILE" | sha256sum -c -
-          unzip -p ".build/$SUGGEST_MODELS_FILE" ds-syllable-lm-v8/syllables.json > android/app/src/main/assets/syllables.json
-          unzip -p ".build/$SUGGEST_MODELS_FILE" LICENSE > android/app/src/main/assets/models-LICENSE.txt
-          ls -la android/app/src/main/assets
 
       - uses: gradle/actions/setup-gradle@v4
         with:

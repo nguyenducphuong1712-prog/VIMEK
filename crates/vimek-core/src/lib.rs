@@ -15,9 +15,9 @@ pub mod macros;
 pub mod shortcut;
 pub mod suggest;
 
-pub use engine::Engine;
+pub use engine::{compose_text, typo_alternatives, Engine};
 pub use macros::MacroTable;
-pub use typo::{install_syllable_counts, SyllableCounts};
+pub use typo::{install_syllable_counts, wants_marks, SyllableCounts};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

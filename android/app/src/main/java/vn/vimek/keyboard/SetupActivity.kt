@@ -9,28 +9,31 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 
-/** Turning the keyboard on, choosing it, and a field to try it. */
+/** Turning the keyboard on, choosing it, its settings, and a field to try it. */
 class SetupActivity : Activity() {
+    private lateinit var prefs: Prefs
+    private var pad = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
+        prefs = Prefs(this)
+        pad = (16 * resources.displayMetrics.density).toInt()
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-        }
-        fun text(s: String, size: Float = 16f) = TextView(this).apply {
-            text = s
-            textSize = size
-            setPadding(0, pad / 2, 0, pad / 2)
         }
         column.addView(text("VIMEK Bàn phím", 24f))
         column.addView(
             text(
                 "Bàn phím tiếng Việt gõ Telex, tự sửa lỗi bấm nhầm phím bên cạnh (a↔s, s↔d, f↔g…), " +
-                    "đảo hai phím, thừa hoặc thiếu một phím. Không dùng AI, không cần mạng: " +
-                    "chỉ một bảng tần suất âm tiết nằm sẵn trong ứng dụng.",
+                    "đảo hai phím, thừa hoặc thiếu một phím. Mỗi từ được xét cùng với từ đứng trước nó, " +
+                    "nên từ trước cũng có thể được sửa lại (vieetj nma → việt nam). Không dùng AI, không " +
+                    "cần mạng: chỉ bảng tần suất âm tiết và cặp âm tiết nằm sẵn trong ứng dụng. " +
+                    "Bấm ⌫ ngay sau khi bị sửa để lấy lại đúng chữ đã gõ.",
             ),
         )
         column.addView(text("1. Bật VIMEK trong danh sách bàn phím của máy."))
@@ -49,15 +52,88 @@ class SetupActivity : Activity() {
                 }
             },
         )
-        column.addView(text("3. Gõ thử (ví dụ: ciar → của, hpangf → hoàng, sduwowcj → được):"))
+
+        column.addView(text("Cài đặt", 20f))
+        column.addView(toggle("Sửa lỗi gõ nhầm", prefs.repair) { prefs.repair = it })
+        column.addView(
+            toggle("Sửa cả từ gõ không dấu (nma → nam)", prefs.repairPlain) { prefs.repairPlain = it },
+        )
+        column.addView(
+            toggle("Giữ phím cách rồi vuốt trái/phải để đổi Việt ↔ Anh", prefs.spaceSwipe) {
+                prefs.spaceSwipe = it
+            },
+        )
+        column.addView(
+            slider("Chiều cao phím", prefs.heightPercent, Prefs.MIN_PERCENT, Prefs.MAX_PERCENT, "%") {
+                prefs.heightPercent = it
+            },
+        )
+        column.addView(
+            slider("Cỡ chữ trên phím", prefs.fontPercent, Prefs.MIN_PERCENT, Prefs.MAX_PERCENT, "%") {
+                prefs.fontPercent = it
+            },
+        )
+        column.addView(
+            toggle(
+                "Tách đôi bàn phím khi màn hình rộng (máy tính bảng, điện thoại xoay ngang từ ${Prefs.WIDE_DP}dp)",
+                prefs.split,
+            ) { prefs.split = it },
+        )
+        column.addView(
+            slider(
+                "Khoảng cách giữa hai nửa (phần trăm bề ngang)",
+                prefs.splitGapPercent, Prefs.MIN_GAP, Prefs.MAX_GAP, "%",
+            ) { prefs.splitGapPercent = it },
+        )
+        column.addView(text("Thay đổi có hiệu lực từ lần bàn phím hiện lên sau.", 13f))
+
+        column.addView(text("Gõ thử (ví dụ: ciar → của, hpangf → hoàng, vieetj nma → việt nam):"))
         column.addView(EditText(this).apply { hint = "Gõ thử ở đây" })
         column.addView(
             text(
-                "Giữ phím cách hoặc bấm 🌐 để đổi Việt/Anh. Ô mật khẩu, số, email và địa chỉ web " +
-                    "được gõ thẳng, không qua Telex.",
+                "Bấm 🌐 để đổi Việt/Anh. Ô mật khẩu, số, email và địa chỉ web được gõ thẳng, " +
+                    "không qua Telex.",
                 14f,
             ),
         )
         setContentView(ScrollView(this).apply { addView(column) })
+    }
+
+    private fun text(s: String, size: Float = 16f) = TextView(this).apply {
+        text = s
+        textSize = size
+        setPadding(0, pad / 2, 0, pad / 2)
+    }
+
+    private fun toggle(label: String, on: Boolean, changed: (Boolean) -> Unit) = Switch(this).apply {
+        text = label
+        textSize = 16f
+        isChecked = on
+        setPadding(0, pad / 2, 0, pad / 2)
+        setOnCheckedChangeListener { _, checked -> changed(checked) }
+    }
+
+    /** A labelled slider from [min] to [max]; the label shows the value. */
+    private fun slider(label: String, value: Int, min: Int, max: Int, unit: String, changed: (Int) -> Unit): LinearLayout {
+        val title = text("$label: $value$unit")
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = value - min
+            setOnSeekBarChangeListener(
+                object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                        title.text = "$label: ${p + min}$unit"
+                        if (fromUser) changed(p + min)
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                },
+            )
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(title)
+            addView(bar)
+        }
     }
 }

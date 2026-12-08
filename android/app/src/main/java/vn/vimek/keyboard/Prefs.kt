@@ -1,0 +1,59 @@
+package vn.vimek.keyboard
+
+import android.content.Context
+
+/** The keyboard's settings, kept in the app's own preferences. */
+class Prefs(context: Context) {
+    private val p = context.getSharedPreferences("vimek", Context.MODE_PRIVATE)
+
+    /** Fix keys pressed by mistake (neighbouring key, swapped, extra or missing key). */
+    var repair: Boolean
+        get() = p.getBoolean(REPAIR, true)
+        set(v) = p.edit().putBoolean(REPAIR, v).apply()
+
+    /** ... words typed without any mark too (`nma` → `nam`). */
+    var repairPlain: Boolean
+        get() = p.getBoolean(REPAIR_PLAIN, true)
+        set(v) = p.edit().putBoolean(REPAIR_PLAIN, v).apply()
+
+    /** Key height, percent of normal (70–150). */
+    var heightPercent: Int
+        get() = p.getInt(HEIGHT, 100).coerceIn(MIN_PERCENT, MAX_PERCENT)
+        set(v) = p.edit().putInt(HEIGHT, v.coerceIn(MIN_PERCENT, MAX_PERCENT)).apply()
+
+    /** Letter size on the keys, percent of normal (70–150). */
+    var fontPercent: Int
+        get() = p.getInt(FONT, 100).coerceIn(MIN_PERCENT, MAX_PERCENT)
+        set(v) = p.edit().putInt(FONT, v.coerceIn(MIN_PERCENT, MAX_PERCENT)).apply()
+
+    /** Split the keyboard in two halves on wide screens (tablets, phones on their side). */
+    var split: Boolean
+        get() = p.getBoolean(SPLIT, true)
+        set(v) = p.edit().putBoolean(SPLIT, v).apply()
+
+    /** Space between the two halves, percent of the keyboard width (5–50). */
+    var splitGapPercent: Int
+        get() = p.getInt(SPLIT_GAP, 20).coerceIn(MIN_GAP, MAX_GAP)
+        set(v) = p.edit().putInt(SPLIT_GAP, v.coerceIn(MIN_GAP, MAX_GAP)).apply()
+
+    /** Hold Space and slide left or right to switch Vietnamese/English. */
+    var spaceSwipe: Boolean
+        get() = p.getBoolean(SPACE_SWIPE, true)
+        set(v) = p.edit().putBoolean(SPACE_SWIPE, v).apply()
+
+    companion object {
+        const val MIN_PERCENT = 70
+        const val MAX_PERCENT = 150
+        const val MIN_GAP = 5
+        const val MAX_GAP = 50
+        /** Screens at least this wide (dp) count as wide. */
+        const val WIDE_DP = 600
+        private const val REPAIR = "repair"
+        private const val REPAIR_PLAIN = "repair_plain"
+        private const val HEIGHT = "height_percent"
+        private const val FONT = "font_percent"
+        private const val SPLIT = "split"
+        private const val SPLIT_GAP = "split_gap_percent"
+        private const val SPACE_SWIPE = "space_swipe"
+    }
+}

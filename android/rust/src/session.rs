@@ -1,0 +1,289 @@
+//! One keyboard session: the VIMEK engine plus typo repair that looks at two syllables.
+//!
+//! When a word ends, every word a single slip could have come from (two keys swapped, a key
+//! pressed twice, the key beside the right one, a key left out) is weighed together with the
+//! word before it, using syllable counts and the table of syllable pairs. The word before may
+//! change too: `con xá` can become `con cá` once `cá` is typed... and `viêtj nma` becomes
+//! `việt nam` because `nam` follows `việt` so often. Backspace right after a change puts back what
+//! was typed and leaves those words alone from then on.
+
+use crate::lm::Lm;
+use vimek_core::{typo_alternatives, wants_marks, Engine, Key, Options, Output};
+
+/// Costs and margins, in natural-log units of probability.
+#[derive(Clone, Copy, Debug)]
+pub struct Tuning {
+    /// A swapped, doubled or neighbouring key.
+    pub slip_cost: f32,
+    /// A key left out.
+    pub missing_cost: f32,
+    /// How much better a change must be when the word as typed is not a common syllable.
+    pub margin: f32,
+    /// ... and when it is one (`real_min` times seen or more): the context must speak clearly.
+    pub real_margin: f32,
+    pub real_min: u32,
+    /// Words typed without any mark are tried too (`nma` → `nam`).
+    pub plain: bool,
+    /// ... and a plain word that is not a syllable needs this margin.
+    pub plain_margin: f32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning { slip_cost: 3.0, missing_cost: 5.0, margin: 1.0, real_margin: 6.0, real_min: 30, plain: true, plain_margin: 10.0 }
+    }
+}
+
+/// The last finished word, while the next one may still change it.
+#[derive(Clone, Debug)]
+struct Slot {
+    /// Where the word starts in `tail`.
+    start: usize,
+    /// What it may be: first as typed (cost 0), then the repairs, with their cost.
+    options: Vec<(String, f32)>,
+    chosen: usize,
+    /// Margin a change of this word must clear.
+    margin: f32,
+    /// Put back by Backspace: never changed again.
+    locked: bool,
+}
+
+impl Slot {
+    fn text(&self) -> &str {
+        &self.options[self.chosen].0
+    }
+    fn end(&self) -> usize {
+        self.start + self.text().chars().count()
+    }
+}
+
+/// What Backspace right after a change puts back.
+#[derive(Debug)]
+struct Undo {
+    from: usize,
+    before: Vec<char>,
+    /// Where the last word started before the change.
+    start: usize,
+}
+
+pub struct Session {
+    engine: Engine,
+    options: Options,
+    /// The text before the cursor as far as the keyboard knows it.
+    tail: Vec<char>,
+    /// Text before `floor` was there before typing started: context only, never changed.
+    floor: usize,
+    last: Option<Slot>,
+    undo: Option<Undo>,
+    pub repair: bool,
+    pub tuning: Tuning,
+}
+
+const TAIL_MAX: usize = 400;
+const TAIL_KEEP: usize = 200;
+
+fn apply(tail: &mut Vec<char>, out: &Output, key: Option<char>) {
+    tail.truncate(tail.len().saturating_sub(out.backspaces));
+    tail.extend(out.text.chars());
+    if out.pass_key {
+        if let Some(c) = key {
+            tail.push(c);
+        }
+    }
+}
+
+/// What turns `old` into `new` at the end of the text.
+fn diff(old: &[char], new: &[char]) -> Output {
+    let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    Output { backspaces: old.len() - same, text: new[same..].iter().collect(), pass_key: false }
+}
+
+impl Session {
+    pub fn new(options: Options) -> Session {
+        // Repair is done here, with context; the engine's own one-word repair stays off.
+        let engine = Engine::new(Options { typo_repair: false, ..options });
+        Session { engine, options, tail: Vec::new(), floor: 0, last: None, undo: None, repair: true, tuning: Tuning::default() }
+    }
+
+    pub fn set_options(&mut self, options: Options) {
+        self.options = options;
+        self.engine.set_options(Options { typo_repair: false, ..options });
+    }
+
+    pub fn set_vietnamese(&mut self, on: bool) {
+        self.engine.set_vietnamese(on);
+    }
+
+    /// The cursor moved or the field changed; `before` is the text now before the cursor (some
+    /// of it is enough), read as context for the next word.
+    pub fn reset(&mut self, before: &str) {
+        self.engine.key(Key::Break);
+        self.engine.reset();
+        let chars: Vec<char> = before.chars().collect();
+        self.tail = chars[chars.len().saturating_sub(64)..].to_vec();
+        self.floor = self.tail.len();
+        self.last = None;
+        self.undo = None;
+    }
+
+    fn trim(&mut self) {
+        if self.tail.len() <= TAIL_MAX {
+            return;
+        }
+        let cut = self.tail.len() - TAIL_KEEP;
+        self.tail.drain(..cut);
+        self.floor = self.floor.saturating_sub(cut);
+        self.undo = None;
+        match &mut self.last {
+            Some(s) if s.start >= cut => s.start -= cut,
+            _ => self.last = None,
+        }
+    }
+
+    pub fn key(&mut self, c: char, lm: Option<&Lm>) -> Output {
+        self.undo = None;
+        self.trim();
+        let keys: Vec<char> = self.engine.keys().to_vec();
+        let old = self.tail.clone();
+        let out = self.engine.key(Key::Char(c));
+        apply(&mut self.tail, &out, Some(c));
+        let finished = !keys.is_empty() && self.engine.keys().is_empty();
+        if !finished {
+            return out;
+        }
+        let ends_run = c != ' ';
+        if let Some(lm) = lm.filter(|_| self.repair && self.engine.is_vietnamese()) {
+            self.word_finished(&keys, c, lm);
+        }
+        if ends_run {
+            self.last = None;
+        }
+        if self.undo.is_none() {
+            return out;
+        }
+        diff(&old, &self.tail)
+    }
+
+    pub fn backspace(&mut self) -> Output {
+        if let Some(u) = self.undo.take() {
+            let old = self.tail.clone();
+            self.tail.truncate(u.from);
+            self.tail.extend(u.before);
+            if let Some(s) = &mut self.last {
+                s.chosen = 0;
+                s.start = u.start;
+                s.locked = true;
+            }
+            self.engine.key(Key::Break);
+            self.engine.reset();
+            return diff(&old, &self.tail);
+        }
+        let out = self.engine.key(Key::Backspace);
+        if out.pass_key {
+            self.tail.pop();
+        }
+        apply(&mut self.tail, &Output { pass_key: false, ..out.clone() }, None);
+        self.floor = self.floor.min(self.tail.len());
+        if self.last.as_ref().is_some_and(|s| self.tail.len() <= s.end()) {
+            self.last = None;
+        }
+        out
+    }
+
+    /// The word right before `pos` when one space separates them.
+    fn word_before(&self, pos: usize) -> Option<String> {
+        if pos < 2 || self.tail[pos - 1] != ' ' || !self.tail[pos - 2].is_alphabetic() {
+            return None;
+        }
+        let end = pos - 1;
+        let start = self.tail[..end].iter().rposition(|c| !c.is_alphabetic()).map_or(0, |i| i + 1);
+        Some(self.tail[start..end].iter().collect())
+    }
+
+    fn word_finished(&mut self, keys: &[char], sep: char, lm: &Lm) {
+        // The word sits right before the separator.
+        let Some(sep_at) = self.tail.len().checked_sub(1).filter(|&i| self.tail[i] == sep) else { return };
+        let start = self.tail[..sep_at].iter().rposition(|c| !c.is_alphabetic()).map_or(0, |i| i + 1);
+        if start >= sep_at || start < self.floor {
+            self.last = None;
+            return;
+        }
+        let typed: String = self.tail[start..sep_at].iter().collect();
+        let t = self.tuning;
+        let mut options = vec![(typed.clone(), 0.0)];
+        for (text, tier) in typo_alternatives(keys, &self.options, t.plain) {
+            if lm.count(&text) > 0 && !options.iter().any(|o| o.0 == text) {
+                options.push((text, if tier == 0 { t.slip_cost } else { t.missing_cost }));
+            }
+        }
+        let margin = if lm.count(&typed) >= t.real_min {
+            t.real_margin
+        } else if wants_marks(keys, self.options.method) {
+            t.margin
+        } else {
+            t.plain_margin
+        };
+        let cur = Slot { start, margin, options, chosen: 0, locked: false };
+
+        // The word before, if it may still change.
+        let prev = self.last.take().filter(|p| !p.locked && p.end() + 1 == start && p.start >= self.floor);
+        let fixed_before = if prev.is_none() { self.word_before(start) } else { None };
+        let before_prev = prev.as_ref().and_then(|p| self.word_before(p.start));
+
+        let prev_opts: Vec<(usize, &str, f32)> = match &prev {
+            Some(p) => p.options.iter().enumerate().map(|(i, o)| (i, o.0.as_str(), o.1)).collect(),
+            None => vec![(0, "", 0.0)],
+        };
+        let score = |pi: usize, ptext: &str, pcost: f32, ci: usize| -> f32 {
+            let (ctext, ccost) = (&cur.options[ci].0, cur.options[ci].1);
+            let mut s = -ccost;
+            match &prev {
+                Some(p) => {
+                    s += lm.logp(before_prev.as_deref(), ptext) - pcost + lm.logp(Some(ptext), ctext);
+                    if pi != p.chosen {
+                        s -= p.margin;
+                    }
+                }
+                None => s += lm.logp(fixed_before.as_deref(), ctext),
+            }
+            if ci != 0 {
+                s -= cur.margin;
+            }
+            s
+        };
+        let keep_p = prev.as_ref().map_or(0, |p| p.chosen);
+        let keep = score(keep_p, prev_opts[keep_p].1, prev_opts[keep_p].2, 0);
+        let mut best = (keep, keep_p, 0);
+        for &(pi, ptext, pcost) in &prev_opts {
+            for ci in 0..cur.options.len() {
+                let s = score(pi, ptext, pcost, ci);
+                if s > best.0 {
+                    best = (s, pi, ci);
+                }
+            }
+        }
+        let (_, pi, ci) = best;
+        let mut cur = cur;
+        let changed_prev = prev.as_ref().is_some_and(|p| p.chosen != pi);
+        if !changed_prev && ci == 0 {
+            self.last = Some(cur);
+            return;
+        }
+        let from = if changed_prev { prev.as_ref().map_or(start, |p| p.start) } else { start };
+        let before: Vec<char> = self.tail[from..].to_vec();
+        let mut new: Vec<char> = Vec::new();
+        if changed_prev {
+            let p = prev.as_ref().expect("changed_prev");
+            new.extend(p.options[pi].0.chars());
+            new.push(' ');
+        }
+        cur.start = from + new.len();
+        cur.chosen = ci;
+        new.extend(cur.text().chars());
+        new.push(sep);
+        self.tail.truncate(from);
+        self.tail.extend(new);
+        self.undo = Some(Undo { from, before, start });
+        self.last = Some(cur);
+    }
+}

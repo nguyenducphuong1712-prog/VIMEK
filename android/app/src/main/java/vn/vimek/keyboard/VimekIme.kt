@@ -13,6 +13,7 @@ import android.view.inputmethod.EditorInfo
 class VimekIme : InputMethodService(), KeyboardView.Listener {
 
     private lateinit var engine: Engine
+    private lateinit var prefs: Prefs
     private var keyboard: KeyboardView? = null
     private var vietnamese = true
     /** Passwords, numbers, phone numbers, addresses: keys go through as typed. */
@@ -25,16 +26,39 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
     override fun onCreate() {
         super.onCreate()
         engine = Engine(Engine.TELEX)
-        // The syllable counts (2 MB of JSON) are read off the main thread; typo repair starts
-        // once they are in, typing works from the first key.
+        prefs = Prefs(this)
+        // The tables (syllable counts and syllable pairs, 8 MB) are read off the main thread;
+        // typo repair starts once they are in, typing works from the first key.
         Thread {
             try {
-                val bytes = assets.open("syllables.json").use { it.readBytes() }
-                Engine.loadCounts(bytes)
+                val syllables = assets.open("syllables.json").use { it.readBytes() }
+                val vocab = readAsset("lm_config.json")
+                val pairs = readAsset("collocations.bin")
+                Engine.loadTables(syllables, vocab, pairs)
             } catch (_: Exception) {
                 // No table: typing works, typo repair stays off.
             }
         }.start()
+    }
+
+    private fun readAsset(name: String): ByteArray? =
+        try {
+            assets.open(name).use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        }
+
+    /** The word ends here; the text before the cursor is context for the next one. */
+    private fun resetEngine() {
+        val before = currentInputConnection?.getTextBeforeCursor(CONTEXT_CHARS, 0)?.toString() ?: ""
+        engine.reset(before)
+    }
+
+    /** Settings may have changed in the app since the keyboard was last shown. */
+    private fun applyPrefs() {
+        engine.setRepair(prefs.repair)
+        engine.setRepairPlain(prefs.repairPlain)
+        keyboard?.applyPrefs(prefs)
     }
 
     override fun onDestroy() {
@@ -46,13 +70,14 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
         val view = KeyboardView(this)
         view.listener = this
         view.vietnamese = vietnamese
+        view.applyPrefs(prefs)
         keyboard = view
         return view
     }
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        engine.reset()
+        resetEngine()
         val cls = attribute.inputType and InputType.TYPE_MASK_CLASS
         val variation = attribute.inputType and InputType.TYPE_MASK_VARIATION
         plainField = cls != InputType.TYPE_CLASS_TEXT ||
@@ -68,6 +93,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        applyPrefs()
         val capitalize = (info.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0 &&
             (info.initialSelStart <= 0)
         keyboard?.resetLayer(capitalize && !plainField)
@@ -95,7 +121,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         hasSelection = newSelStart != newSelEnd
         if (hasSelection || (expectedCursor >= 0 && newSelEnd != expectedCursor)) {
-            engine.reset()
+            resetEngine()
         }
         expectedCursor = newSelEnd
     }
@@ -114,7 +140,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
 
     override fun onChar(c: Char) {
         val ic = currentInputConnection ?: return
-        if (hasSelection) engine.reset() // typing replaces the selection
+        if (hasSelection) engine.reset("") // typing replaces the selection
         if (plainField || !vietnamese) {
             ic.commitText(c.toString(), 1)
             if (expectedCursor >= 0) expectedCursor += 1
@@ -126,7 +152,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
     override fun onBackspace() {
         val ic = currentInputConnection ?: return
         if (plainField || !vietnamese || hasSelection) {
-            engine.reset()
+            engine.reset("")
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
             expectedCursor = -1
@@ -151,7 +177,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
             ic.deleteSurroundingText(1, 0)
             if (expectedCursor > 0) expectedCursor -= 1
         }
-        engine.reset()
+        engine.reset("")
         val info = currentInputEditorInfo
         val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
         val noAction = info == null || (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0 ||
@@ -167,8 +193,12 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
 
     override fun onToggleLanguage() {
         vietnamese = !vietnamese
-        engine.reset()
+        resetEngine()
         engine.setVietnamese(vietnamese)
         keyboard?.vietnamese = vietnamese && !plainField
+    }
+
+    private companion object {
+        const val CONTEXT_CHARS = 64
     }
 }

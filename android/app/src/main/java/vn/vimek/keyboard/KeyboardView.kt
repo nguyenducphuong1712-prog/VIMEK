@@ -13,8 +13,11 @@ import android.view.View
 
 /**
  * A plain QWERTY keyboard drawn by hand: letters, a symbols layer, Shift (twice for caps lock),
- * Backspace that repeats when held, and Space that switches Vietnamese/English when held.
- * Several fingers at once: each key fires when its own finger lifts.
+ * Backspace that repeats when held, and Space that switches Vietnamese/English when held and slid
+ * left or right. Several fingers at once: each key fires when its own finger lifts.
+ *
+ * Key height and letter size follow the settings; on wide screens the keyboard can split in two
+ * halves, one for each thumb, with a gap the user chooses.
  */
 class KeyboardView(context: Context) : View(context) {
 
@@ -55,7 +58,11 @@ class KeyboardView(context: Context) : View(context) {
         const val SPACE = 32
         const val REPEAT_START_MS = 400L
         const val REPEAT_EVERY_MS = 50L
-        const val LONG_PRESS_MS = 500L
+        /** How far (dp) a finger holding Space must slide to switch the language. */
+        const val SWIPE_DP = 36f
+        const val BASE_KEY_DP = 54f
+        const val BASE_TEXT_DP = 22f
+        const val BASE_SMALL_DP = 14f
         const val DOUBLE_TAP_MS = 300L
     }
 
@@ -86,7 +93,11 @@ class KeyboardView(context: Context) : View(context) {
     private var lastShiftTap = 0L
 
     private val density = resources.displayMetrics.density
-    private val keyHeight = 54 * density
+    private var keyHeight = BASE_KEY_DP * density
+    private var split = false
+    private var splitWanted = true
+    private var splitGapPercent = 20
+    private var spaceSwipe = true
     private val gap = 4 * density
     private val radius = 6 * density
 
@@ -106,8 +117,10 @@ class KeyboardView(context: Context) : View(context) {
     private val down = HashMap<Int, Key>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var repeating: Runnable? = null
-    private var spaceHeld: Runnable? = null
-    private var spaceLongPressed = false
+    /** Where the finger on Space went down, and whether it has switched the language. */
+    private var spaceDownX = 0f
+    private var spaceSwiped = false
+    private var spacePointer = -1
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -116,21 +129,57 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        layout(letters, w)
-        layout(symbols, w)
+        layoutAll(w)
     }
 
+    /** Reads the size, split and Space settings. */
+    fun applyPrefs(prefs: Prefs) {
+        keyHeight = BASE_KEY_DP * density * prefs.heightPercent / 100f
+        val font = prefs.fontPercent / 100f
+        textPaint.textSize = BASE_TEXT_DP * density * font
+        smallText.textSize = BASE_SMALL_DP * density * font
+        splitWanted = prefs.split
+        splitGapPercent = prefs.splitGapPercent
+        spaceSwipe = prefs.spaceSwipe
+        requestLayout()
+        if (width > 0) layoutAll(width)
+        invalidate()
+    }
+
+    private fun layoutAll(width: Int) {
+        split = splitWanted && width / density >= Prefs.WIDE_DP
+        layout(letters, width)
+        layout(symbols, width)
+    }
+
+    /**
+     * Rows are ten units wide; shorter rows are centred (the second letter row sits half a key
+     * in). Split: keys whose centre is right of the middle move right by the gap, so each half
+     * keeps its five columns; Space stretches across the gap and can be reached from both sides.
+     */
     private fun layout(rows: List<List<Key>>, width: Int) {
-        val unit = (width - gap) / 10f
+        val splitGap = if (split) width * splitGapPercent / 100f else 0f
+        val unit = (width - gap - splitGap) / 10f
         rows.forEachIndexed { r, keys ->
             val total = keys.sumOf { it.weight.toDouble() }.toFloat()
-            // Shorter rows are centred (the second letter row sits half a key in).
-            var x = gap + (10f - total) * unit / 2f
+            var u = (10f - total) / 2f
             val top = gap + r * (keyHeight + gap)
             for (k in keys) {
-                val w = k.weight * unit
-                k.rect.set(x, top, x + w - gap, top + keyHeight)
-                x += w
+                val left = u
+                val right = u + k.weight
+                val centre = (left + right) / 2f
+                var x0 = gap + left * unit
+                var x1 = gap + right * unit
+                if (split) {
+                    if (left < 5f && right > 5f && k.code == SPACE) {
+                        x1 += splitGap
+                    } else if (centre > 5f) {
+                        x0 += splitGap
+                        x1 += splitGap
+                    }
+                }
+                k.rect.set(x0, top, x1 - gap, top + keyHeight)
+                u = right
             }
         }
     }
@@ -165,6 +214,7 @@ class KeyboardView(context: Context) : View(context) {
     /** The key under (x, y): the nearest on the row touched, so gaps never lose a tap. */
     private fun keyAt(x: Float, y: Float): Key? {
         val r = ((y - gap / 2) / (keyHeight + gap)).toInt().coerceIn(0, layer.size - 1)
+        // In the gap between the halves the nearest key wins, as anywhere else.
         return layer[r].minByOrNull { k ->
             when {
                 x < k.rect.left -> k.rect.left - x
@@ -184,7 +234,11 @@ class KeyboardView(context: Context) : View(context) {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 when (k.code) {
                     DELETE -> startRepeat()
-                    SPACE -> startSpaceHold()
+                    SPACE -> {
+                        spaceDownX = e.getX(i)
+                        spaceSwiped = false
+                        spacePointer = id
+                    }
                 }
                 invalidate()
             }
@@ -193,6 +247,15 @@ class KeyboardView(context: Context) : View(context) {
                 for (p in 0 until e.pointerCount) {
                     val pid = e.getPointerId(p)
                     val old = down[pid] ?: continue
+                    if (old.code == SPACE && pid == spacePointer) {
+                        // Hold Space and slide left or right: Vietnamese ↔ English, once per hold.
+                        if (spaceSwipe && !spaceSwiped && kotlin.math.abs(e.getX(p) - spaceDownX) > SWIPE_DP * density) {
+                            spaceSwiped = true
+                            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            listener?.onToggleLanguage()
+                        }
+                        continue
+                    }
                     if (old.code == DELETE || old.code == SPACE) continue
                     val k = keyAt(e.getX(p), e.getY(p)) ?: continue
                     if (k !== old && k.code != DELETE) {
@@ -209,7 +272,8 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_CANCEL -> {
                 down.clear()
                 stopRepeat()
-                stopSpaceHold()
+                spaceSwiped = false
+                spacePointer = -1
                 invalidate()
             }
         }
@@ -220,9 +284,10 @@ class KeyboardView(context: Context) : View(context) {
         when (k.code) {
             DELETE -> stopRepeat()
             SPACE -> {
-                val long = spaceLongPressed
-                stopSpaceHold()
-                if (!long) listener?.onChar(' ')
+                val swiped = spaceSwiped
+                spaceSwiped = false
+                spacePointer = -1
+                if (!swiped) listener?.onChar(' ')
             }
             SHIFT -> {
                 val now = System.currentTimeMillis()
@@ -263,23 +328,6 @@ class KeyboardView(context: Context) : View(context) {
     private fun stopRepeat() {
         repeating?.let { mainHandler.removeCallbacks(it) }
         repeating = null
-    }
-
-    private fun startSpaceHold() {
-        spaceLongPressed = false
-        val r = Runnable {
-            spaceLongPressed = true
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            listener?.onToggleLanguage()
-        }
-        spaceHeld = r
-        mainHandler.postDelayed(r, LONG_PRESS_MS)
-    }
-
-    private fun stopSpaceHold() {
-        spaceHeld?.let { mainHandler.removeCallbacks(it) }
-        spaceHeld = null
-        spaceLongPressed = false
     }
 
     /** Back to letters, Shift off (a new field). */

@@ -2,7 +2,8 @@ package vn.vimek.keyboard
 
 /**
  * The VIMEK typing engine (Rust, through JNI): Telex or VNI, with typo repair for touch
- * screens. Each call says what to do to the text before the cursor.
+ * screens that weighs each word with the one before it (syllable tables, no AI). Each call says
+ * what to do to the text before the cursor.
  */
 class Engine(method: Int) {
     /** Delete [backspaces] characters before the cursor, insert [text], then type the key if [pass]. */
@@ -14,8 +15,15 @@ class Engine(method: Int) {
 
     fun backspace(): Out = parse(nativeBackspace(handle))
 
-    /** The word ends without changing (cursor moved, field changed). */
-    fun reset() = nativeReset(handle)
+    /**
+     * The word ends without changing (cursor moved, field changed); [before] is the text now
+     * before the cursor (the last few dozen characters are enough), read as context.
+     */
+    fun reset(before: String) = nativeReset(handle, before)
+
+    fun setRepair(on: Boolean) = nativeSetRepair(handle, on)
+
+    fun setRepairPlain(on: Boolean) = nativeSetPlain(handle, on)
 
     fun setVietnamese(on: Boolean) = nativeSetVietnamese(handle, on)
 
@@ -44,16 +52,23 @@ class Engine(method: Int) {
             return Out(s.substring(0, a).toIntOrNull() ?: 0, s.substring(a + 1, b) == "1", s.substring(b + 1))
         }
 
-        /** Reads `syllables.json` (syllable counts for typo repair); returns the forms read. */
-        fun loadCounts(json: ByteArray): Int = nativeLoadCounts(json)
+        /**
+         * Reads the tables for typo repair: syllable counts (`syllables.json`) and, when given,
+         * the pair table (`collocations.bin` with the `config.json` numbering its syllables).
+         * Returns the syllables read, 0 on failure.
+         */
+        fun loadTables(syllables: ByteArray, vocab: ByteArray?, pairs: ByteArray?): Int =
+            nativeLoadTables(syllables, vocab, pairs)
 
         @JvmStatic private external fun nativeNew(method: Int): Long
         @JvmStatic private external fun nativeFree(handle: Long)
         @JvmStatic private external fun nativeSetMethod(handle: Long, method: Int)
         @JvmStatic private external fun nativeKey(handle: Long, code: Int): String?
         @JvmStatic private external fun nativeBackspace(handle: Long): String?
-        @JvmStatic private external fun nativeReset(handle: Long)
+        @JvmStatic private external fun nativeReset(handle: Long, before: String)
+        @JvmStatic private external fun nativeSetRepair(handle: Long, on: Boolean)
+        @JvmStatic private external fun nativeSetPlain(handle: Long, on: Boolean)
         @JvmStatic private external fun nativeSetVietnamese(handle: Long, on: Boolean)
-        @JvmStatic private external fun nativeLoadCounts(json: ByteArray): Int
+        @JvmStatic private external fun nativeLoadTables(syllables: ByteArray, vocab: ByteArray?, pairs: ByteArray?): Int
     }
 }

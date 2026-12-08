@@ -132,6 +132,11 @@ impl Engine {
     }
 
     /// The current word as shown, in Unicode.
+    /// The keys typed for the word in progress, as pressed.
+    pub fn keys(&self) -> &[char] {
+        &self.keys
+    }
+
     pub fn word(&self) -> String {
         self.word.render(self.options.modern_tone)
     }
@@ -232,17 +237,7 @@ impl Engine {
     }
 
     fn rules(&self) -> Rules {
-        let o = &self.options;
-        Rules {
-            method: o.method,
-            spell: o.spell_check,
-            restore: o.restore_invalid,
-            modern: o.modern_tone,
-            quick_telex: o.quick_telex,
-            quick_initial: o.quick_initial,
-            quick_final: o.quick_final,
-            foreign: o.allow_foreign_consonants,
-        }
+        rules_of(&self.options)
     }
 
     fn is_word_char(&self, c: char) -> bool {
@@ -370,7 +365,7 @@ impl Engine {
         let count = |w: &Word| counts.get(&w.render(false)).max(counts.get(&w.render(true)));
         // Best score per written word (old-style tone placement as the key).
         let mut scored: Vec<(u32, u32, String, Word)> = Vec::new();
-        for (tier, keys_list) in typo::candidates(&self.keys, o.method, typo::Slips { insertions: true, touch: o.typo_touch }).into_iter().enumerate() {
+        for (tier, keys_list) in typo::candidates(&self.keys, o.method, typo::Slips { insertions: true, touch: o.typo_touch, plain: false }).into_iter().enumerate() {
             for keys in keys_list {
                 let Some(w) = valid(&keys) else { continue };
                 let n = count(&w);
@@ -607,4 +602,57 @@ fn complete_uo(word: &mut Word) {
             word.letters[s.vowels.start].mark = Mark::None;
         }
     }
+}
+
+fn rules_of(o: &Options) -> Rules {
+    Rules {
+        method: o.method,
+        spell: o.spell_check,
+        restore: o.restore_invalid,
+        modern: o.modern_tone,
+        quick_telex: o.quick_telex,
+        quick_initial: o.quick_initial,
+        quick_final: o.quick_final,
+        foreign: o.allow_foreign_consonants,
+    }
+}
+
+/// What `keys` typed as one word show on screen.
+pub fn compose_text(keys: &[char], options: &Options) -> String {
+    compose(keys, &rules_of(options)).render(options.modern_tone)
+}
+
+/// Every Vietnamese word that one slip on `keys` (two keys swapped, a key pressed twice, a key
+/// beside the right one when `options.typo_touch`, or a key left out) could have come from, as it
+/// would show on screen, with its tier: 0 for a swapped, doubled or neighbouring key, 1 for a
+/// missing one. No counts are used: the caller ranks them.
+///
+/// `plain`: words with no sign of Vietnamese marks are tried too (`nma` → `nam`), for a caller
+/// that checks them against the words around them.
+pub fn typo_alternatives(keys: &[char], options: &Options, plain: bool) -> Vec<(String, u8)> {
+    let rules = rules_of(options);
+    let literal = compose(keys, &rules).render(options.modern_tone);
+    let mut out: Vec<(String, u8)> = Vec::new();
+    let slips = typo::Slips { insertions: true, touch: options.typo_touch, plain };
+    for (tier, list) in typo::candidates(keys, options.method, slips).into_iter().enumerate() {
+        for k in list {
+            if !typo::one_tone(&k, options.method) {
+                continue;
+            }
+            let mut w = compose(&k, &rules);
+            if w.literal {
+                continue;
+            }
+            complete_uo(&mut w);
+            if !check(&w.letters, w.tone, true, options.allow_foreign_consonants) {
+                continue;
+            }
+            let text = w.render(options.modern_tone);
+            if text == literal || out.iter().any(|e| e.0 == text) {
+                continue;
+            }
+            out.push((text, tier as u8));
+        }
+    }
+    out
 }
