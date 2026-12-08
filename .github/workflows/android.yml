@@ -79,9 +79,22 @@ jobs:
 
       - name: Build the APK
         working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.VIMEK_KEYSTORE_B64 }}
+          VIMEK_KEYSTORE_PASSWORD: ${{ secrets.VIMEK_KEYSTORE_PASSWORD }}
+          VIMEK_KEY_ALIAS: ${{ secrets.VIMEK_KEY_ALIAS }}
+          VIMEK_KEY_PASSWORD: ${{ secrets.VIMEK_KEY_PASSWORD }}
         run: |
+          # The fixed signing key, so each APK installs over the last (debug key without it).
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/vimek.keystore"
+            export VIMEK_KEYSTORE="$RUNNER_TEMP/vimek.keystore"
+          else
+            echo "::warning::No signing key in the secrets: debug key, the APK will not install over an earlier one"
+          fi
           gradle --no-daemon assembleRelease
           ls -la app/build/outputs/apk/release/
+          rm -f "$RUNNER_TEMP/vimek.keystore"
 
       - uses: actions/upload-artifact@v4
         with:

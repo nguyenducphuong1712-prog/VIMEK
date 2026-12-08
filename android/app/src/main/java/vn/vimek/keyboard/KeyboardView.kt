@@ -17,7 +17,7 @@ import android.view.WindowInsets
  * A plain QWERTY keyboard drawn by hand: letters, a symbols layer, Shift (twice for caps lock),
  * a held letter types the ?123 key at its place, one ?123 character returns to the letters
  * (held ?123: the symbols stay, outlined, until ABC),
- * Backspace that repeats when held, a key that closes the keyboard, and Space that switches Vietnamese/English when held and slid
+ * Backspace that repeats when held, and Space that switches Vietnamese/English when held and slid
  * left or right. Several fingers at once: each key fires when its own finger lifts.
  *
  * Key height and letter size follow the settings; on wide screens the keyboard can split in two
@@ -30,8 +30,6 @@ class KeyboardView(context: Context) : View(context) {
         fun onBackspace()
         fun onEnter()
         fun onToggleLanguage()
-        /** The keyboard-down key: close the keyboard. */
-        fun onHide()
         /** Choice [index] of the strip was tapped (0 is the word already on screen). */
         fun onPick(index: Int)
     }
@@ -78,7 +76,6 @@ class KeyboardView(context: Context) : View(context) {
         const val ENTER = -4
         const val DELETE = -5
         const val LANGUAGE = -6
-        const val HIDE = -7
         const val SPACE = 32
         const val REPEAT_START_MS = 400L
         const val REPEAT_EVERY_MS = 50L
@@ -93,34 +90,41 @@ class KeyboardView(context: Context) : View(context) {
         /** Holding a letter this long types its ?123 character. */
         const val HOLD_MS = 350L
         const val ROWS = 5
+        /** The number row is used less: lower than the letter rows. */
+        const val NUMBER_ROW = 0.7f
         const val DOUBLE_TAP_MS = 300L
     }
 
     private fun row(chars: String) = chars.map { Key(it.toString(), it.code) }
 
-    private val letters: List<List<Key>> = listOf(
+    /**
+     * The bottom row: Shift where ?123 used to be (?123 is used more and sits higher, by Z), and
+     * 🌐 only when the Space slide is turned off (the system's ⌄ or Back closes the keyboard).
+     */
+    private fun bottom(first: List<Key>, language: Boolean): List<Key> =
+        first + (if (language) listOf(Key("🌐", LANGUAGE)) else emptyList()) + listOf(
+            Key(",", ','.code), Key(" ", SPACE, if (language) 4f else 5f), Key(".", '.'.code),
+            Key("⏎", ENTER, 1.5f),
+        )
+
+    private fun lettersRows(language: Boolean): List<List<Key>> = listOf(
         row("1234567890"),
         row("qwertyuiop"),
         row("asdfghjkl"),
-        listOf(Key("⇧", SHIFT, 1.5f)) + row("zxcvbnm") + listOf(Key("⌫", DELETE, 1.5f)),
-        listOf(
-            Key("?123", SYMBOLS, 1.5f), Key("▼", HIDE), Key(",", ','.code),
-            Key(" ", SPACE, 4f), Key(".", '.'.code), Key("⏎", ENTER, 1.5f),
-        ),
+        listOf(Key("?123", SYMBOLS, 1.5f)) + row("zxcvbnm") + listOf(Key("⌫", DELETE, 1.5f)),
+        bottom(listOf(Key("⇧", SHIFT, 1.5f)), language),
     )
 
-    private val symbols: List<List<Key>> = listOf(
+    private fun symbolsRows(language: Boolean): List<List<Key>> = listOf(
         row("1234567890"),
         row("@#$%&-+()/"),
         row("~`|^_=<>[]"),
-        listOf(Key("{", '{'.code, 0.75f), Key("}", '}'.code, 0.75f)) + row("*\"':;!?") +
-            listOf(Key("⌫", DELETE, 1.5f)),
-        listOf(
-            Key("ABC", LETTERS, 1.5f), Key("▼", HIDE), Key(",", ','.code),
-            Key(" ", SPACE, 4f), Key(".", '.'.code), Key("⏎", ENTER, 1.5f),
-        ),
+        listOf(Key("ABC", LETTERS, 1.5f)) + row("*\"':;!?") + listOf(Key("⌫", DELETE, 1.5f)),
+        bottom(listOf(Key("{", '{'.code, 0.75f), Key("}", '}'.code, 0.75f)), language),
     )
 
+    private var letters: List<List<Key>> = lettersRows(false)
+    private var symbols: List<List<Key>> = symbolsRows(false)
     private var layer = letters
     private var shift = 0 // 0 off, 1 next letter, 2 caps lock
     private var lastShiftTap = 0L
@@ -202,7 +206,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1) + bottomSpace).toInt() + systemBottom
+        val height = (rowTop(ROWS) + bottomSpace).toInt() + systemBottom
         setMeasuredDimension(width, height)
     }
 
@@ -223,13 +227,22 @@ class KeyboardView(context: Context) : View(context) {
         spaceSwipe = prefs.spaceSwipe
         bottomSpace = prefs.bottomDp * density
         methodName = if (prefs.method == Engine.VNI) "VNI" else "Telex"
-        // The key beside ?123 closes the keyboard; without the Space slide it switches language.
-        for (rows in listOf(letters, symbols)) {
-            rows.last()[1].code = if (spaceSwipe) HIDE else LANGUAGE
-        }
+        val onSymbols = layer === symbols
+        letters = lettersRows(!spaceSwipe)
+        symbols = symbolsRows(!spaceSwipe)
+        layer = if (onSymbols) symbols else letters
         requestLayout()
         if (width > 0) layoutAll(width)
         invalidate()
+    }
+
+    private fun rowHeight(r: Int) = if (r == 0) keyHeight * NUMBER_ROW else keyHeight
+
+    /** Top of row [r] (row [ROWS] gives the bottom of the last one plus a gap). */
+    private fun rowTop(r: Int): Float {
+        var y = stripHeight + gap
+        for (i in 0 until r) y += rowHeight(i) + gap
+        return y
     }
 
     private fun layoutAll(width: Int) {
@@ -264,7 +277,7 @@ class KeyboardView(context: Context) : View(context) {
         rows.forEachIndexed { r, keys ->
             val total = keys.sumOf { it.weight.toDouble() }.toFloat()
             var u = (10f - total) / 2f
-            val top = stripHeight + gap + r * (keyHeight + gap)
+            val top = rowTop(r)
             for (k in keys) {
                 val left = u
                 val right = u + k.weight
@@ -279,7 +292,7 @@ class KeyboardView(context: Context) : View(context) {
                         x1 += splitGap
                     }
                 }
-                k.rect.set(x0, top, x1 - gap, top + keyHeight)
+                k.rect.set(x0, top, x1 - gap, top + rowHeight(r))
                 u = right
             }
         }
@@ -289,7 +302,6 @@ class KeyboardView(context: Context) : View(context) {
         k.code == SPACE -> if (vietnamese) "Tiếng Việt · $methodName" else "English"
         k.code == ENTER -> enterLabel ?: "⏎"
         k.code == SHIFT -> if (shift == 2) "⇪" else "⇧"
-        k.code == HIDE -> "▼"
         k.code == LANGUAGE -> "🌐"
         k.code > 0 && shift > 0 && layer === letters -> k.label.uppercase()
         else -> k.label
@@ -342,7 +354,7 @@ class KeyboardView(context: Context) : View(context) {
     /** The key under (x, y): the nearest on the row touched, so gaps never lose a tap. */
     private fun keyAt(x: Float, y: Float): Key? {
         if (y < stripHeight) return null
-        val r = ((y - stripHeight - gap / 2) / (keyHeight + gap)).toInt().coerceIn(0, layer.size - 1)
+        val r = (0 until layer.size).lastOrNull { y >= rowTop(it) - gap / 2 } ?: 0
         // In the gap between the halves the nearest key wins, as anywhere else.
         return layer[r].minByOrNull { k ->
             when {
@@ -454,7 +466,6 @@ class KeyboardView(context: Context) : View(context) {
             }
             ENTER -> listener?.onEnter()
             LANGUAGE -> listener?.onToggleLanguage()
-            HIDE -> listener?.onHide()
             else -> {
                 var c = k.code.toChar()
                 if (layer === letters && shift > 0) c = c.uppercaseChar()

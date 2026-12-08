@@ -36,7 +36,7 @@ ngay); mỗi phím mất khoảng 11 µs. Thư viện Rust khoảng 0,5 MB mỗi
 
 ## Bàn phím và cài đặt
 
-- Hàng phím số luôn ở trên cùng (với VNI đó cũng là các phím dấu).
+- Hàng phím số luôn ở trên cùng, thấp hơn hàng chữ (với VNI đó cũng là các phím dấu).
 - Giữ một phím chữ để gõ ký tự ở cùng chỗ trên bảng ?123 (hiện nhỏ ở góc phím); gõ một ký tự
   trên bảng ?123 thì tự quay về bảng chữ; giữ ?123 thì bảng ký tự ở lại (phím ABC có viền) đến khi
   bấm ABC.
@@ -60,6 +60,7 @@ cả với bảng thật; rồi `gradle assembleRelease`.
 
 1. Cài APK (cho phép cài từ nguồn không xác định).
 2. Mở ứng dụng "VIMEK Bàn phím", bấm "Mở cài đặt bàn phím" và bật VIMEK, rồi "Chọn bàn phím".
-3. Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh; phím ▼ cạnh ?123 ẩn bàn phím (tắt kiểu vuốt trong cài đặt thì phím đó thành 🌐). Ô mật khẩu, số, email, địa chỉ web gõ thẳng.
+3. Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh (tắt kiểu vuốt trong cài đặt thì có phím 🌐 cạnh ⇧).
+   Ẩn bàn phím bằng nút ⌄ hoặc Back của Android. Phím ?123 ở cạnh Z, Shift ở góc dưới bên trái. Ô mật khẩu, số, email, địa chỉ web gõ thẳng.
 
 Mã chịu giấy phép PolyForm Noncommercial của VIMEK: dùng và chia sẻ phi thương mại.
