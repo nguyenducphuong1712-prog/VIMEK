@@ -46,6 +46,16 @@ class Prefs(context: Context) {
         get() = p.getInt(BOTTOM, 10).coerceIn(0, MAX_BOTTOM_DP)
         set(v) = p.edit().putInt(BOTTOM, v.coerceIn(0, MAX_BOTTOM_DP)).apply()
 
+    /** The row of digits above the letters. */
+    var numberRow: Boolean
+        get() = p.getBoolean(NUMBER_ROW, true)
+        set(v) = p.edit().putBoolean(NUMBER_ROW, v).apply()
+
+    /** The strip above the keys offering other words after a repair. */
+    var suggestionStrip: Boolean
+        get() = p.getBoolean(STRIP, true)
+        set(v) = p.edit().putBoolean(STRIP, v).apply()
+
     /** Hold Space and slide left or right to switch Vietnamese/English. */
     var spaceSwipe: Boolean
         get() = p.getBoolean(SPACE_SWIPE, true)
@@ -68,5 +78,7 @@ class Prefs(context: Context) {
         private const val SPLIT_GAP = "split_gap_percent"
         private const val SPACE_SWIPE = "space_swipe"
         private const val BOTTOM = "bottom_dp"
+        private const val NUMBER_ROW = "number_row"
+        private const val STRIP = "suggestion_strip"
     }
 }

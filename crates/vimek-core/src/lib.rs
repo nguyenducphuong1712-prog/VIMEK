@@ -15,7 +15,7 @@ pub mod macros;
 pub mod shortcut;
 pub mod suggest;
 
-pub use engine::{compose_text, typo_alternatives, Engine};
+pub use engine::{compose_text, is_syllable, typo_alternatives, Engine};
 pub use macros::MacroTable;
 pub use typo::{install_syllable_counts, wants_marks, SyllableCounts};
 

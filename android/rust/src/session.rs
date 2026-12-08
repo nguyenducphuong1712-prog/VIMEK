@@ -8,7 +8,7 @@
 //! was typed and leaves those words alone from then on.
 
 use crate::lm::Lm;
-use vimek_core::{typo_alternatives, wants_marks, Engine, Key, Options, Output};
+use vimek_core::{is_syllable, typo_alternatives, wants_marks, Engine, Key, Options, Output};
 
 /// Costs and margins, in natural-log units of probability.
 #[derive(Clone, Copy, Debug)]
@@ -272,15 +272,23 @@ impl Session {
             }
         }
         let seen = lm.count(&typed);
-        let margin = if seen >= t.real_min {
+        // An English word, by the keys pressed (`hour` shows as `hỏu`) or by what shows.
+        let raw: String = keys.iter().collect();
+        let english = lm.is_english(&raw) || lm.is_english(&typed);
+        let syllable = is_syllable(&typed, false);
+        let margin = if seen >= t.real_min && (syllable || english) {
+            // A common syllable or English word: only clear context changes it. Something seen
+            // often that is neither (`csis`, an abbreviation in the news) does not count.
             t.real_margin
+        } else if english {
+            t.plain_margin
         } else if wants_marks(keys, self.options.method) {
             t.margin
-        } else if seen == 0 && !lm.is_english(&typed) {
+        } else if seen == 0 || !syllable {
             // Neither a Vietnamese syllable nor an English word (`caid`): surely a slip.
             t.unseen_margin
         } else {
-            // An English word, a name, a rare foreign word: only clear context changes it.
+            // A rare syllable, maybe a name.
             t.plain_margin
         };
         let cur = Slot { start, margin, options, chosen: 0, locked: false };

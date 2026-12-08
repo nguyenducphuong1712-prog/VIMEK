@@ -656,3 +656,21 @@ pub fn typo_alternatives(keys: &[char], options: &Options, plain: bool) -> Vec<(
     }
     out
 }
+
+/// Whether `text` is one well-formed Vietnamese syllable (`cái`, `nam`), as opposed to an
+/// abbreviation or a foreign word (`csis`, `kind`). `foreign`: allow the consonants of loanwords.
+pub fn is_syllable(text: &str, foreign: bool) -> bool {
+    let mut letters = Vec::new();
+    let mut tone = crate::letter::Tone::None;
+    for c in text.chars() {
+        let Some(p) = crate::letter::decompose(c) else { return false };
+        if p.tone != crate::letter::Tone::None {
+            if tone != crate::letter::Tone::None {
+                return false;
+            }
+            tone = p.tone;
+        }
+        letters.push(crate::letter::Letter::marked(p.base, p.mark, p.upper));
+    }
+    !letters.is_empty() && check(&letters, tone, true, foreign)
+}

@@ -141,7 +141,8 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
         val typed = out.text + if (out.pass) key else ""
         if (typed.isNotEmpty()) ic.commitText(typed, 1)
         ic.endBatchEdit()
-        keyboard?.suggestions = if (vietnamese && !plainField) engine.suggestions() else emptyList()
+        keyboard?.suggestions =
+            if (vietnamese && !plainField && prefs.suggestionStrip) engine.suggestions() else emptyList()
         if (expectedCursor >= 0) {
             expectedCursor = (expectedCursor - out.backspaces).coerceAtLeast(0) + typed.length
         }

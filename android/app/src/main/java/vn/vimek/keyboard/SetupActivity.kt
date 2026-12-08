@@ -80,6 +80,10 @@ class SetupActivity : Activity() {
                 prefs.spaceSwipe = it
             },
         )
+        column.addView(toggle("Hàng phím số trên cùng", prefs.numberRow) { prefs.numberRow = it })
+        column.addView(
+            toggle("Dải gợi ý chữ khác sau khi tự sửa", prefs.suggestionStrip) { prefs.suggestionStrip = it },
+        )
         column.addView(
             slider("Chiều cao phím", prefs.heightPercent, Prefs.MIN_PERCENT, Prefs.MAX_PERCENT, "%") {
                 prefs.heightPercent = it

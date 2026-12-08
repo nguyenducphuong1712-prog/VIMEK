@@ -249,6 +249,12 @@ mod tests {
         assert_eq!(typed(&mut s, Some(&lm), "vie65t nam "), "việt nam ");
         let mut s = Session::new(options(1));
         assert_eq!(typed(&mut s, Some(&lm), "hpang2 "), "hoàng ");
+        // Seen in the news (CSIS) but no syllable: still a slip.
+        let mut s = Session::new(options(0));
+        assert_eq!(typed(&mut s, Some(&lm), "car csis "), "cả cái ");
+        // Common English words stay.
+        let mut s = Session::new(options(0));
+        assert_eq!(typed(&mut s, Some(&lm), "kind "), "kind ");
         // Words typed right are left alone.
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "hoom nay tooi ddi hocj "), "hôm nay tôi đi học ");

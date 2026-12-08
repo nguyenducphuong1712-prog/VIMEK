@@ -26,17 +26,20 @@ cạnh, 20% đảo phím, 15% thừa, 15% thiếu), kiểm tra lại trên một
 |---|---|---|---|
 | Chỉ 1 tiếng, chỉ từ có dấu Telex (bản trước) | 38,9% | 0,5% | 0 |
 | 2 tiếng, chỉ từ có dấu Telex | 49,2% | 0,9% | 0 |
-| 2 tiếng, cả từ không dấu, danh sách tiếng Anh (mặc định) | 63,0% | 1,0% | 0 / 10.729 |
+| 2 tiếng, cả từ không dấu, danh sách tiếng Anh (mặc định) | 64,6% | 0,9% | 0 / 10.729 |
 
 Lúc tiếp tục bản trước sửa lại tiếng trước: 110 lần, đúng cả 110. Gõ tiếng Anh ở chế độ tiếng Việt,
-phần sửa lỗi đổi thêm 25/3.000 từ (Telex tự nó đã đổi 188); gõ tiếng Anh nên chuyển sang English.
+phần sửa lỗi không đổi thêm từ nào trong 3.000 từ thử (Telex tự nó đã đổi 188); gõ tiếng Anh nên
+chuyển sang English. Chữ viết tắt hay gặp trên báo nhưng không phải âm tiết (`csis`) vẫn được coi là
+gõ nhầm: `car csis` → `cả cái`.
 
 Tài nguyên: hai bảng nạp vào RAM khoảng 23 MB, nạp trong 0,15 giây trên máy tính (chạy nền, gõ được
 ngay); mỗi phím mất khoảng 11 µs. Thư viện Rust khoảng 0,5 MB mỗi kiến trúc.
 
 ## Bàn phím và cài đặt
 
-- Hàng phím số luôn ở trên cùng, thấp hơn hàng chữ (với VNI đó cũng là các phím dấu).
+- Hàng phím số ở trên cùng, thấp hơn hàng chữ (với VNI đó cũng là các phím dấu); tắt được trong
+  cài đặt, khi đó giữ q…p để gõ số. Dải gợi ý cũng tắt được.
 - Giữ một phím chữ để gõ ký tự ở cùng chỗ trên bảng ?123 (hiện nhỏ ở góc phím); gõ một ký tự
   trên bảng ?123 thì tự quay về bảng chữ; giữ ?123 thì bảng ký tự ở lại (phím ABC có viền) đến khi
   bấm ABC.

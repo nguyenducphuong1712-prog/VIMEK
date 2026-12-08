@@ -84,12 +84,11 @@ class KeyboardView(context: Context) : View(context) {
         const val BASE_KEY_DP = 54f
         const val BASE_TEXT_DP = 22f
         const val BASE_SMALL_DP = 14f
-        const val STRIP_DP = 40f
-        const val BASE_STRIP_DP = 17f
+        const val STRIP_DP = 30f
+        const val BASE_STRIP_DP = 14f
         const val BASE_HINT_DP = 11f
         /** Holding a letter this long types its ?123 character. */
         const val HOLD_MS = 350L
-        const val ROWS = 5
         /** The number row is used less: lower than the letter rows. */
         const val NUMBER_ROW = 0.7f
         const val DOUBLE_TAP_MS = 300L
@@ -107,18 +106,20 @@ class KeyboardView(context: Context) : View(context) {
             Key("⏎", ENTER, 1.5f),
         )
 
-    private fun lettersRows(language: Boolean): List<List<Key>> = listOf(
-        row("1234567890"),
+    /** Without the number row, holding the top letters gives the digits (q → 1 …). */
+    private fun lettersRows(language: Boolean): List<List<Key>> = listOfNotNull(
+        if (numberRow) row("1234567890") else null,
         row("qwertyuiop"),
         row("asdfghjkl"),
         listOf(Key("?123", SYMBOLS, 1.5f)) + row("zxcvbnm") + listOf(Key("⌫", DELETE, 1.5f)),
         bottom(listOf(Key("⇧", SHIFT, 1.5f)), language),
     )
 
-    private fun symbolsRows(language: Boolean): List<List<Key>> = listOf(
+    /** Without the number row the ?123 layer has four rows too: the `~ | ^ _ = < > [ ]` row goes. */
+    private fun symbolsRows(language: Boolean): List<List<Key>> = listOfNotNull(
         row("1234567890"),
         row("@#$%&-+()/"),
-        row("~`|^_=<>[]"),
+        if (numberRow) row("~`|^_=<>[]") else null,
         listOf(Key("ABC", LETTERS, 1.5f)) + row("*\"':;!?") + listOf(Key("⌫", DELETE, 1.5f)),
         bottom(listOf(Key("{", '{'.code, 0.75f), Key("}", '}'.code, 0.75f)), language),
     )
@@ -138,7 +139,9 @@ class KeyboardView(context: Context) : View(context) {
     /** Space under the bottom row, from the settings. */
     private var bottomSpace = 10 * density
     private val gap = 4 * density
-    private val stripHeight = STRIP_DP * density
+    /** The strip of suggestions (0 when turned off) and whether the number row is shown. */
+    private var stripHeight = STRIP_DP * density
+    private var numberRow = true
     /** Where each word of the strip is drawn, to find the one tapped. */
     private val stripRects = ArrayList<RectF>()
     private val radius = 6 * density
@@ -206,7 +209,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = (rowTop(ROWS) + bottomSpace).toInt() + systemBottom
+        val height = (rowTop(letters.size) + bottomSpace).toInt() + systemBottom
         setMeasuredDimension(width, height)
     }
 
@@ -228,6 +231,8 @@ class KeyboardView(context: Context) : View(context) {
         bottomSpace = prefs.bottomDp * density
         methodName = if (prefs.method == Engine.VNI) "VNI" else "Telex"
         val onSymbols = layer === symbols
+        numberRow = prefs.numberRow
+        stripHeight = if (prefs.suggestionStrip) STRIP_DP * density else 0f
         letters = lettersRows(!spaceSwipe)
         symbols = symbolsRows(!spaceSwipe)
         layer = if (onSymbols) symbols else letters
@@ -236,9 +241,9 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun rowHeight(r: Int) = if (r == 0) keyHeight * NUMBER_ROW else keyHeight
+    private fun rowHeight(r: Int) = if (r == 0 && numberRow) keyHeight * NUMBER_ROW else keyHeight
 
-    /** Top of row [r] (row [ROWS] gives the bottom of the last one plus a gap). */
+    /** Top of row [r] (one past the last row gives its bottom plus a gap). */
     private fun rowTop(r: Int): Float {
         var y = stripHeight + gap
         for (i in 0 until r) y += rowHeight(i) + gap
