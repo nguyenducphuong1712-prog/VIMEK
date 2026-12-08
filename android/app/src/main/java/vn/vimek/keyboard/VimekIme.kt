@@ -206,6 +206,10 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
         apply(engine.choose(index), "")
     }
 
+    override fun onHide() {
+        requestHideSelf(0)
+    }
+
     override fun onToggleLanguage() {
         vietnamese = !vietnamese
         resetEngine()

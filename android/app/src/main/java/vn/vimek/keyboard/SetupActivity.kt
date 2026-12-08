@@ -110,7 +110,8 @@ class SetupActivity : Activity() {
         column.addView(EditText(this).apply { hint = "Gõ thử ở đây" })
         column.addView(
             text(
-                "Bấm 🌐 hoặc giữ phím cách rồi vuốt để đổi Việt/Anh. Ô mật khẩu, số, email và địa chỉ web được gõ thẳng, " +
+                "Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh; phím ▼ cạnh ?123 để ẩn bàn phím (tắt kiểu " +
+                    "vuốt thì phím đó thành 🌐 đổi Việt/Anh). Ô mật khẩu, số, email và địa chỉ web được gõ thẳng, " +
                     "không qua Telex.",
                 14f,
             ),

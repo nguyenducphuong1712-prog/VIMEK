@@ -56,6 +56,6 @@ cả với bảng thật; rồi `gradle assembleRelease`.
 
 1. Cài APK (cho phép cài từ nguồn không xác định).
 2. Mở ứng dụng "VIMEK Bàn phím", bấm "Mở cài đặt bàn phím" và bật VIMEK, rồi "Chọn bàn phím".
-3. Giữ phím cách rồi vuốt sang bên, hoặc bấm 🌐, để đổi Việt/Anh. Ô mật khẩu, số, email, địa chỉ web gõ thẳng.
+3. Giữ phím cách rồi vuốt sang bên để đổi Việt/Anh; phím ▼ cạnh ?123 ẩn bàn phím (tắt kiểu vuốt trong cài đặt thì phím đó thành 🌐). Ô mật khẩu, số, email, địa chỉ web gõ thẳng.
 
 Mã chịu giấy phép PolyForm Noncommercial của VIMEK: dùng và chia sẻ phi thương mại.

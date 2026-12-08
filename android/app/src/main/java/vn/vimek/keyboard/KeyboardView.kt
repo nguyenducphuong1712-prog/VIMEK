@@ -13,7 +13,7 @@ import android.view.View
 
 /**
  * A plain QWERTY keyboard drawn by hand: letters, a symbols layer, Shift (twice for caps lock),
- * Backspace that repeats when held, and Space that switches Vietnamese/English when held and slid
+ * Backspace that repeats when held, a key that closes the keyboard, and Space that switches Vietnamese/English when held and slid
  * left or right. Several fingers at once: each key fires when its own finger lifts.
  *
  * Key height and letter size follow the settings; on wide screens the keyboard can split in two
@@ -26,6 +26,8 @@ class KeyboardView(context: Context) : View(context) {
         fun onBackspace()
         fun onEnter()
         fun onToggleLanguage()
+        /** The keyboard-down key: close the keyboard. */
+        fun onHide()
         /** Choice [index] of the strip was tapped (0 is the word already on screen). */
         fun onPick(index: Int)
     }
@@ -59,7 +61,7 @@ class KeyboardView(context: Context) : View(context) {
             invalidate()
         }
 
-    private class Key(val label: String, val code: Int, val weight: Float = 1f) {
+    private class Key(val label: String, var code: Int, val weight: Float = 1f) {
         val rect = RectF()
     }
 
@@ -70,6 +72,9 @@ class KeyboardView(context: Context) : View(context) {
         const val ENTER = -4
         const val DELETE = -5
         const val LANGUAGE = -6
+        const val HIDE = -7
+        /** Space under the bottom row, away from the system's own buttons below the keyboard. */
+        const val BOTTOM_DP = 10f
         const val SPACE = 32
         const val REPEAT_START_MS = 400L
         const val REPEAT_EVERY_MS = 50L
@@ -92,7 +97,7 @@ class KeyboardView(context: Context) : View(context) {
         row("asdfghjkl"),
         listOf(Key("⇧", SHIFT, 1.5f)) + row("zxcvbnm") + listOf(Key("⌫", DELETE, 1.5f)),
         listOf(
-            Key("?123", SYMBOLS, 1.5f), Key("🌐", LANGUAGE), Key(",", ','.code),
+            Key("?123", SYMBOLS, 1.5f), Key("▼", HIDE), Key(",", ','.code),
             Key(" ", SPACE, 4f), Key(".", '.'.code), Key("⏎", ENTER, 1.5f),
         ),
     )
@@ -104,7 +109,7 @@ class KeyboardView(context: Context) : View(context) {
         listOf(Key("{", '{'.code, 0.75f), Key("}", '}'.code, 0.75f)) + row("*\"':;!?") +
             listOf(Key("⌫", DELETE, 1.5f)),
         listOf(
-            Key("ABC", LETTERS, 1.5f), Key("🌐", LANGUAGE), Key(",", ','.code),
+            Key("ABC", LETTERS, 1.5f), Key("▼", HIDE), Key(",", ','.code),
             Key(" ", SPACE, 4f), Key(".", '.'.code), Key("⏎", ENTER, 1.5f),
         ),
     )
@@ -149,7 +154,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1)).toInt()
+        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1) + BOTTOM_DP * density).toInt()
         setMeasuredDimension(width, height)
     }
 
@@ -168,6 +173,10 @@ class KeyboardView(context: Context) : View(context) {
         splitGapPercent = prefs.splitGapPercent
         spaceSwipe = prefs.spaceSwipe
         methodName = if (prefs.method == Engine.VNI) "VNI" else "Telex"
+        // The key beside ?123 closes the keyboard; without the Space slide it switches language.
+        for (rows in listOf(letters, symbols)) {
+            rows.last()[1].code = if (spaceSwipe) HIDE else LANGUAGE
+        }
         requestLayout()
         if (width > 0) layoutAll(width)
         invalidate()
@@ -215,6 +224,8 @@ class KeyboardView(context: Context) : View(context) {
         k.code == SPACE -> if (vietnamese) "Tiếng Việt · $methodName" else "English"
         k.code == ENTER -> enterLabel ?: "⏎"
         k.code == SHIFT -> if (shift == 2) "⇪" else "⇧"
+        k.code == HIDE -> "▼"
+        k.code == LANGUAGE -> "🌐"
         k.code > 0 && shift > 0 && layer === letters -> k.label.uppercase()
         else -> k.label
     }
@@ -355,6 +366,7 @@ class KeyboardView(context: Context) : View(context) {
             LETTERS -> layer = letters
             ENTER -> listener?.onEnter()
             LANGUAGE -> listener?.onToggleLanguage()
+            HIDE -> listener?.onHide()
             else -> {
                 var c = k.code.toChar()
                 if (layer === letters && shift > 0) c = c.uppercaseChar()
