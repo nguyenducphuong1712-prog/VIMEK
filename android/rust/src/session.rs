@@ -24,13 +24,16 @@ pub struct Tuning {
     pub real_min: u32,
     /// Words typed without any mark are tried too (`nma` → `nam`).
     pub plain: bool,
-    /// ... and a plain word that is not a syllable needs this margin.
+    /// ... and a plain word that is an English word, or was seen a few times (a name, a foreign
+    /// word), needs this margin,
     pub plain_margin: f32,
+    /// ... one that is neither a syllable nor an English word this one.
+    pub unseen_margin: f32,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { slip_cost: 3.0, missing_cost: 5.0, margin: 1.0, real_margin: 6.0, real_min: 30, plain: true, plain_margin: 10.0 }
+        Tuning { slip_cost: 3.0, missing_cost: 5.0, margin: 1.0, real_margin: 6.0, real_min: 30, plain: true, plain_margin: 10.0, unseen_margin: 5.0 }
     }
 }
 
@@ -66,6 +69,16 @@ struct Undo {
     start: usize,
 }
 
+/// The word just changed and what else it could be, for the strip of choices above the keys.
+#[derive(Clone, Debug)]
+struct Pick {
+    start: usize,
+    /// Shown first: the word on screen now; then the other repairs, then the keys as typed.
+    options: Vec<String>,
+    /// The word is the last finished one (not the one before it).
+    is_last: bool,
+}
+
 pub struct Session {
     engine: Engine,
     options: Options,
@@ -75,6 +88,7 @@ pub struct Session {
     floor: usize,
     last: Option<Slot>,
     undo: Option<Undo>,
+    pick: Option<Pick>,
     pub repair: bool,
     pub tuning: Tuning,
 }
@@ -102,7 +116,7 @@ impl Session {
     pub fn new(options: Options) -> Session {
         // Repair is done here, with context; the engine's own one-word repair stays off.
         let engine = Engine::new(Options { typo_repair: false, ..options });
-        Session { engine, options, tail: Vec::new(), floor: 0, last: None, undo: None, repair: true, tuning: Tuning::default() }
+        Session { engine, options, tail: Vec::new(), floor: 0, last: None, undo: None, pick: None, repair: true, tuning: Tuning::default() }
     }
 
     pub fn set_options(&mut self, options: Options) {
@@ -124,6 +138,7 @@ impl Session {
         self.floor = self.tail.len();
         self.last = None;
         self.undo = None;
+        self.pick = None;
     }
 
     fn trim(&mut self) {
@@ -134,6 +149,7 @@ impl Session {
         self.tail.drain(..cut);
         self.floor = self.floor.saturating_sub(cut);
         self.undo = None;
+        self.pick = None;
         match &mut self.last {
             Some(s) if s.start >= cut => s.start -= cut,
             _ => self.last = None,
@@ -142,6 +158,7 @@ impl Session {
 
     pub fn key(&mut self, c: char, lm: Option<&Lm>) -> Output {
         self.undo = None;
+        self.pick = None;
         self.trim();
         let keys: Vec<char> = self.engine.keys().to_vec();
         let old = self.tail.clone();
@@ -165,6 +182,7 @@ impl Session {
     }
 
     pub fn backspace(&mut self) -> Output {
+        self.pick = None;
         if let Some(u) = self.undo.take() {
             let old = self.tail.clone();
             self.tail.truncate(u.from);
@@ -190,6 +208,42 @@ impl Session {
         out
     }
 
+    /// What the word just changed could be instead, the one on screen first; empty when no
+    /// word was just changed.
+    pub fn suggestions(&self) -> Vec<String> {
+        self.pick.as_ref().map(|p| p.options.clone()).unwrap_or_default()
+    }
+
+    /// Puts choice `index` of `suggestions` in place of the word just changed. That word is then
+    /// left alone.
+    pub fn choose(&mut self, index: usize) -> Output {
+        let Some(p) = self.pick.take() else { return Output::default() };
+        let (Some(now), Some(new)) = (p.options.first(), p.options.get(index)) else { return Output::default() };
+        let now: Vec<char> = now.chars().collect();
+        let end = p.start + now.len();
+        if end > self.tail.len() || self.tail[p.start..end] != now[..] {
+            return Output::default();
+        }
+        let old = self.tail.clone();
+        let new_chars: Vec<char> = new.chars().collect();
+        let delta = new_chars.len() as isize - now.len() as isize;
+        self.tail.splice(p.start..end, new_chars);
+        if let Some(last) = &mut self.last {
+            if p.is_last {
+                if let Some(i) = last.options.iter().position(|o| &o.0 == new) {
+                    last.chosen = i;
+                }
+                last.locked = true;
+            } else {
+                last.start = (last.start as isize + delta) as usize;
+            }
+        }
+        self.undo = None;
+        self.engine.key(Key::Break);
+        self.engine.reset();
+        diff(&old, &self.tail)
+    }
+
     /// The word right before `pos` when one space separates them.
     fn word_before(&self, pos: usize) -> Option<String> {
         if pos < 2 || self.tail[pos - 1] != ' ' || !self.tail[pos - 2].is_alphabetic() {
@@ -203,7 +257,8 @@ impl Session {
     fn word_finished(&mut self, keys: &[char], sep: char, lm: &Lm) {
         // The word sits right before the separator.
         let Some(sep_at) = self.tail.len().checked_sub(1).filter(|&i| self.tail[i] == sep) else { return };
-        let start = self.tail[..sep_at].iter().rposition(|c| !c.is_alphabetic()).map_or(0, |i| i + 1);
+        // Digits too: VNI keys left as typed (`hpang2`) are part of the word.
+        let start = self.tail[..sep_at].iter().rposition(|c| !c.is_alphanumeric()).map_or(0, |i| i + 1);
         if start >= sep_at || start < self.floor {
             self.last = None;
             return;
@@ -216,11 +271,16 @@ impl Session {
                 options.push((text, if tier == 0 { t.slip_cost } else { t.missing_cost }));
             }
         }
-        let margin = if lm.count(&typed) >= t.real_min {
+        let seen = lm.count(&typed);
+        let margin = if seen >= t.real_min {
             t.real_margin
         } else if wants_marks(keys, self.options.method) {
             t.margin
+        } else if seen == 0 && !lm.is_english(&typed) {
+            // Neither a Vietnamese syllable nor an English word (`caid`): surely a slip.
+            t.unseen_margin
         } else {
+            // An English word, a name, a rare foreign word: only clear context changes it.
             t.plain_margin
         };
         let cur = Slot { start, margin, options, chosen: 0, locked: false };
@@ -240,7 +300,9 @@ impl Session {
             match &prev {
                 Some(p) => {
                     s += lm.logp(before_prev.as_deref(), ptext) - pcost + lm.logp(Some(ptext), ctext);
-                    if pi != p.chosen {
+                    // Any repair pays the margin, so going from one repair to another (`cái` →
+                    // `cài` once `đặt` follows) is decided by the words alone.
+                    if pi != 0 {
                         s -= p.margin;
                     }
                 }
@@ -279,6 +341,21 @@ impl Session {
         }
         cur.start = from + new.len();
         cur.chosen = ci;
+        // The strip offers the other choices for the word changed: the last one if it changed,
+        // else the one before.
+        let order = |opts: &[(String, f32)], chosen: usize| -> Vec<String> {
+            let mut rest: Vec<&(String, f32)> = opts.iter().enumerate().filter(|(i, _)| *i != chosen && *i != 0).map(|(_, o)| o).collect();
+            rest.sort_by_key(|o| std::cmp::Reverse(lm.count(&o.0)));
+            let mut list = vec![opts[chosen].0.clone()];
+            list.extend(rest.into_iter().take(3).map(|o| o.0.clone()));
+            list.push(opts[0].0.clone());
+            list
+        };
+        self.pick = if ci != 0 {
+            Some(Pick { start: cur.start, options: order(&cur.options, ci), is_last: true })
+        } else {
+            prev.as_ref().map(|p| Pick { start: from, options: order(&p.options, pi), is_last: false })
+        };
         new.extend(cur.text().chars());
         new.push(sep);
         self.tail.truncate(from);

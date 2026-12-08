@@ -1,6 +1,6 @@
 # VIMEK Bàn phím (Android)
 
-Bàn phím tiếng Việt gõ Telex dùng lõi bộ gõ của VIMEK (`crates/vimek-core`, Rust, qua JNI) và
+Bàn phím tiếng Việt gõ Telex hoặc VNI dùng lõi bộ gõ của VIMEK (`crates/vimek-core`, Rust, qua JNI) và
 tự sửa lỗi gõ bằng bảng thống kê, không dùng AI:
 
 - bấm nhầm phím bên cạnh trên cùng hàng (`ciar` → `của`, `hpangf` → `hoàng`);
@@ -10,8 +10,14 @@ Khi kết thúc một từ, mọi chữ mà một lỗi gõ có thể sinh ra đ
 (`android/rust/src/session.rs`): tần suất âm tiết (`syllables.json`) và xác suất một âm tiết đi sau
 âm tiết kia (bảng cặp `collocations.bin`, khoảng 432 nghìn cặp) của gói mô hình VIMEK (MIT). Vì
 vậy từ trước cũng được sửa lại khi từ sau làm rõ nghĩa (`Xos lex` → `Có lẽ`, `quam taam` →
-`quan tâm`, `vieetj nma` → `việt nam`). Bấm ⌫ ngay sau một lần sửa để lấy lại đúng chữ đã gõ; hai
-từ đó không bị sửa nữa.
+`quan tâm`, `vieetj nma` → `việt nam`), và một lần sửa có thể đổi sang lựa chọn khác (`caid` →
+`cái`, rồi `caid ddawtj` → `cài đặt`). Sau mỗi lần sửa, dải phía trên bàn phím hiện chữ vừa sửa và
+các chữ khác có thể đúng (`cái | cài | caid`): chạm để đổi. Bấm ⌫ ngay sau một lần sửa để lấy lại
+đúng chữ đã gõ; hai từ đó không bị sửa nữa.
+
+Từ gõ không dấu chỉ được sửa dễ dàng khi nó vừa không phải âm tiết tiếng Việt vừa không phải từ
+tiếng Anh thông dụng (danh sách 48 nghìn từ của wordfreq, CC BY-SA 4.0, `NOTICE-english.txt`);
+từ tiếng Anh chỉ đổi khi ngữ cảnh tiếng Việt rất rõ.
 
 Đo trên 793 câu của UD_Vietnamese-VTB, 12% số tiếng được cho gõ nhầm ngẫu nhiên (50% phím bên
 cạnh, 20% đảo phím, 15% thừa, 15% thiếu), kiểm tra lại trên một bộ lỗi ngẫu nhiên khác:
@@ -20,7 +26,7 @@ cạnh, 20% đảo phím, 15% thừa, 15% thiếu), kiểm tra lại trên một
 |---|---|---|---|
 | Chỉ 1 tiếng, chỉ từ có dấu Telex (bản trước) | 38,9% | 0,5% | 0 |
 | 2 tiếng, chỉ từ có dấu Telex | 49,2% | 0,9% | 0 |
-| 2 tiếng, cả từ không dấu (mặc định) | 61,8% | 1,0% | 0 / 10.729 |
+| 2 tiếng, cả từ không dấu, danh sách tiếng Anh (mặc định) | 63,0% | 1,0% | 0 / 10.729 |
 
 Lúc tiếp tục bản trước sửa lại tiếng trước: 110 lần, đúng cả 110. Gõ tiếng Anh ở chế độ tiếng Việt,
 phần sửa lỗi đổi thêm 25/3.000 từ (Telex tự nó đã đổi 188); gõ tiếng Anh nên chuyển sang English.
@@ -28,7 +34,10 @@ phần sửa lỗi đổi thêm 25/3.000 từ (Telex tự nó đã đổi 188); 
 Tài nguyên: hai bảng nạp vào RAM khoảng 23 MB, nạp trong 0,15 giây trên máy tính (chạy nền, gõ được
 ngay); mỗi phím mất khoảng 11 µs. Thư viện Rust khoảng 0,5 MB mỗi kiến trúc.
 
-## Cài đặt trong ứng dụng
+## Bàn phím và cài đặt
+
+- Hàng phím số luôn ở trên cùng (với VNI đó cũng là các phím dấu).
+- Kiểu gõ Telex hoặc VNI.
 
 - Bật/tắt sửa lỗi gõ nhầm, và sửa cả từ không dấu.
 - Chiều cao phím và cỡ chữ (70–150%).

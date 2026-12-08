@@ -8,6 +8,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
@@ -29,10 +31,11 @@ class SetupActivity : Activity() {
         column.addView(text("VIMEK Bàn phím", 24f))
         column.addView(
             text(
-                "Bàn phím tiếng Việt gõ Telex, tự sửa lỗi bấm nhầm phím bên cạnh (a↔s, s↔d, f↔g…), " +
+                "Bàn phím tiếng Việt gõ Telex hoặc VNI, tự sửa lỗi bấm nhầm phím bên cạnh (a↔s, s↔d, f↔g…), " +
                     "đảo hai phím, thừa hoặc thiếu một phím. Mỗi từ được xét cùng với từ đứng trước nó, " +
                     "nên từ trước cũng có thể được sửa lại (vieetj nma → việt nam). Không dùng AI, không " +
                     "cần mạng: chỉ bảng tần suất âm tiết và cặp âm tiết nằm sẵn trong ứng dụng. " +
+                    "Sau mỗi lần sửa, dải phía trên bàn phím hiện các chữ khác có thể đúng: chạm để đổi. " +
                     "Bấm ⌫ ngay sau khi bị sửa để lấy lại đúng chữ đã gõ.",
             ),
         )
@@ -54,6 +57,20 @@ class SetupActivity : Activity() {
         )
 
         column.addView(text("Cài đặt", 20f))
+        column.addView(text("Kiểu gõ"))
+        column.addView(
+            RadioGroup(this).apply {
+                orientation = RadioGroup.HORIZONTAL
+                val telex = RadioButton(this@SetupActivity).apply { text = "Telex"; id = 1001 }
+                val vni = RadioButton(this@SetupActivity).apply { text = "VNI"; id = 1002 }
+                addView(telex)
+                addView(vni)
+                check(if (prefs.method == Engine.VNI) vni.id else telex.id)
+                setOnCheckedChangeListener { _, checked ->
+                    prefs.method = if (checked == vni.id) Engine.VNI else Engine.TELEX
+                }
+            },
+        )
         column.addView(toggle("Sửa lỗi gõ nhầm", prefs.repair) { prefs.repair = it })
         column.addView(
             toggle("Sửa cả từ gõ không dấu (nma → nam)", prefs.repairPlain) { prefs.repairPlain = it },
@@ -87,11 +104,13 @@ class SetupActivity : Activity() {
         )
         column.addView(text("Thay đổi có hiệu lực từ lần bàn phím hiện lên sau.", 13f))
 
-        column.addView(text("Gõ thử (ví dụ: ciar → của, hpangf → hoàng, vieetj nma → việt nam):"))
+        column.addView(
+            text("Gõ thử (Telex: ciar → của, caid → cái, vieetj nma → việt nam; VNI: hpang2 → hoàng):"),
+        )
         column.addView(EditText(this).apply { hint = "Gõ thử ở đây" })
         column.addView(
             text(
-                "Bấm 🌐 để đổi Việt/Anh. Ô mật khẩu, số, email và địa chỉ web được gõ thẳng, " +
+                "Bấm 🌐 hoặc giữ phím cách rồi vuốt để đổi Việt/Anh. Ô mật khẩu, số, email và địa chỉ web được gõ thẳng, " +
                     "không qua Telex.",
                 14f,
             ),

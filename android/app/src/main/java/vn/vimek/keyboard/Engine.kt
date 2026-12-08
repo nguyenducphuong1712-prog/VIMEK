@@ -23,6 +23,13 @@ class Engine(method: Int) {
 
     fun setRepair(on: Boolean) = nativeSetRepair(handle, on)
 
+    /** What the word just changed could be instead, the one on screen first; empty for none. */
+    fun suggestions(): List<String> =
+        nativeSuggestions(handle).split('\n').filter { it.isNotEmpty() }
+
+    /** Puts choice [index] of [suggestions] in place of the word just changed. */
+    fun choose(index: Int): Out = parse(nativeChoose(handle, index))
+
     fun setRepairPlain(on: Boolean) = nativeSetPlain(handle, on)
 
     fun setVietnamese(on: Boolean) = nativeSetVietnamese(handle, on)
@@ -55,10 +62,11 @@ class Engine(method: Int) {
         /**
          * Reads the tables for typo repair: syllable counts (`syllables.json`) and, when given,
          * the pair table (`collocations.bin` with the `config.json` numbering its syllables).
+         * [english]: common English words, one per line, never taken for slips lightly.
          * Returns the syllables read, 0 on failure.
          */
-        fun loadTables(syllables: ByteArray, vocab: ByteArray?, pairs: ByteArray?): Int =
-            nativeLoadTables(syllables, vocab, pairs)
+        fun loadTables(syllables: ByteArray, vocab: ByteArray?, pairs: ByteArray?, english: ByteArray?): Int =
+            nativeLoadTables(syllables, vocab, pairs, english)
 
         @JvmStatic private external fun nativeNew(method: Int): Long
         @JvmStatic private external fun nativeFree(handle: Long)
@@ -67,8 +75,10 @@ class Engine(method: Int) {
         @JvmStatic private external fun nativeBackspace(handle: Long): String?
         @JvmStatic private external fun nativeReset(handle: Long, before: String)
         @JvmStatic private external fun nativeSetRepair(handle: Long, on: Boolean)
+        @JvmStatic private external fun nativeSuggestions(handle: Long): String
+        @JvmStatic private external fun nativeChoose(handle: Long, index: Int): String?
         @JvmStatic private external fun nativeSetPlain(handle: Long, on: Boolean)
         @JvmStatic private external fun nativeSetVietnamese(handle: Long, on: Boolean)
-        @JvmStatic private external fun nativeLoadTables(syllables: ByteArray, vocab: ByteArray?, pairs: ByteArray?): Int
+        @JvmStatic private external fun nativeLoadTables(syllables: ByteArray, vocab: ByteArray?, pairs: ByteArray?, english: ByteArray?): Int
     }
 }

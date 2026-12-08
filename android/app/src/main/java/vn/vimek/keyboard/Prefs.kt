@@ -6,6 +6,11 @@ import android.content.Context
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("vimek", Context.MODE_PRIVATE)
 
+    /** Typing method: [Engine.TELEX] or [Engine.VNI]. */
+    var method: Int
+        get() = if (p.getInt(METHOD, Engine.TELEX) == Engine.VNI) Engine.VNI else Engine.TELEX
+        set(v) = p.edit().putInt(METHOD, v).apply()
+
     /** Fix keys pressed by mistake (neighbouring key, swapped, extra or missing key). */
     var repair: Boolean
         get() = p.getBoolean(REPAIR, true)
@@ -48,6 +53,7 @@ class Prefs(context: Context) {
         const val MAX_GAP = 50
         /** Screens at least this wide (dp) count as wide. */
         const val WIDE_DP = 600
+        private const val METHOD = "method"
         private const val REPAIR = "repair"
         private const val REPAIR_PLAIN = "repair_plain"
         private const val HEIGHT = "height_percent"

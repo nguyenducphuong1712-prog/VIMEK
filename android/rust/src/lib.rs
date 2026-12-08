@@ -41,9 +41,9 @@ pub fn tables() -> Option<&'static Lm> {
 
 /// Reads the syllable counts (`syllables.json`) and, when given, the pair table
 /// (`collocations.bin` with the LM `config.json` that numbers its syllables). Returns the number
-/// of syllables read, 0 on failure.
-pub fn load_tables(syllables: &[u8], vocab: Option<&[u8]>, pairs: Option<&[u8]>) -> usize {
-    let lm = Lm::load(syllables, vocab, pairs);
+/// of syllables read, 0 on failure. `english`: common English words, one per line.
+pub fn load_tables(syllables: &[u8], vocab: Option<&[u8]>, pairs: Option<&[u8]>, english: Option<&[u8]>) -> usize {
+    let lm = Lm::load(syllables, vocab, pairs, english);
     Lm::release_freed_memory();
     let Some(lm) = lm else { return 0 };
     let n = lm.count_syllables();
@@ -102,6 +102,19 @@ pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeSetPlain(_env: JNIEnv
     }
 }
 
+/// The strip of choices: the words, one per line (the one on screen first); empty for none.
+#[no_mangle]
+pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeSuggestions<'a>(env: JNIEnv<'a>, _class: JClass, handle: jlong) -> JString<'a> {
+    let list = session(handle).map(|s| s.suggestions().join("\n")).unwrap_or_default();
+    env.new_string(list).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeChoose(mut env: JNIEnv, _class: JClass, handle: jlong, index: jint) -> jstring {
+    let out = session(handle).map_or_else(Output::default, |s| s.choose(index.max(0) as usize));
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeKey(mut env: JNIEnv, _class: JClass, handle: jlong, code: jint) -> jstring {
     let out = match (session(handle), char::from_u32(code as u32)) {
@@ -139,11 +152,13 @@ pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeLoadTables(
     syllables: JByteArray,
     vocab: JByteArray,
     pairs: JByteArray,
+    english: JByteArray,
 ) -> jint {
     let Some(syl) = bytes(&env, &syllables) else { return 0 };
     let vocab = bytes(&env, &vocab);
     let pairs = bytes(&env, &pairs);
-    load_tables(&syl, vocab.as_deref(), pairs.as_deref()) as jint
+    let english = bytes(&env, &english);
+    load_tables(&syl, vocab.as_deref(), pairs.as_deref(), english.as_deref()) as jint
 }
 
 #[no_mangle]
@@ -177,17 +192,17 @@ mod tests {
 
     #[test]
     fn telex_with_touch_typo_repair() {
-        let lm = Lm::load(SYL.as_bytes(), None, None).unwrap();
+        let lm = Lm::load(SYL.as_bytes(), None, None, None).unwrap();
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "vieetj nam "), "việt nam ");
         assert_eq!(typed(&mut s, Some(&lm), "ciar "), "của ");
         assert_eq!(encode(&s.key('x', Some(&lm))), "0,1,");
-        assert!(Lm::load(b"not json", None, None).is_none());
+        assert!(Lm::load(b"not json", None, None, None).is_none());
     }
 
     #[test]
     fn backspace_right_after_a_repair_puts_the_keys_back() {
-        let lm = Lm::load(SYL.as_bytes(), None, None).unwrap();
+        let lm = Lm::load(SYL.as_bytes(), None, None, None).unwrap();
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "ciar "), "của ");
         let mut s = Session::new(options(0));
@@ -208,7 +223,7 @@ mod tests {
             return;
         };
         let read = |f: &str| std::fs::read(format!("{dir}/{f}")).expect("table");
-        let lm = Lm::load(&read("syllables.json"), Some(&read("config.json")), Some(&read("collocations.bin"))).unwrap();
+        let lm = Lm::load(&read("syllables.json"), Some(&read("config.json")), Some(&read("collocations.bin")), std::fs::read(format!("{dir}/english.txt")).ok().as_deref()).unwrap();
         assert!(lm.pairs() > 100_000);
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "Xos "), "Xó ");
@@ -220,6 +235,20 @@ mod tests {
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "vieetj nma <"), "việt nma ");
         assert_eq!(typed(&mut s, Some(&lm), "vieetj nma <hay "), "việt nma hay ");
+        // The strip offers the other choice; picking it puts it in and keeps it.
+        let mut s = Session::new(options(0));
+        assert_eq!(typed(&mut s, Some(&lm), "caid "), "cái ");
+        assert_eq!(s.suggestions(), vec!["cái", "cài", "caid"]);
+        let out = s.choose(1);
+        assert_eq!((out.backspaces, out.text.as_str()), (3, "ài "));
+        assert!(s.suggestions().is_empty());
+        let mut s = Session::new(options(0));
+        assert_eq!(typed(&mut s, Some(&lm), "caid ddawtj "), "cài đặt ");
+        // VNI: the digits put the marks; slips are repaired the same way.
+        let mut s = Session::new(options(1));
+        assert_eq!(typed(&mut s, Some(&lm), "vie65t nam "), "việt nam ");
+        let mut s = Session::new(options(1));
+        assert_eq!(typed(&mut s, Some(&lm), "hpang2 "), "hoàng ");
         // Words typed right are left alone.
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "hoom nay tooi ddi hocj "), "hôm nay tôi đi học ");

@@ -1,0 +1,5 @@
+english.txt: the 50,000 most common English words (letters only) from wordfreq 3.1.1
+(https://github.com/rspeer/wordfreq), by Robyn Speer. The wordfreq data is licensed under the
+Creative Commons Attribution-ShareAlike 4.0 license
+(https://creativecommons.org/licenses/by-sa/4.0/); this list is shared under the same license.
+It is used only to leave English words alone when repairing typing slips.

@@ -26,6 +26,8 @@ class KeyboardView(context: Context) : View(context) {
         fun onBackspace()
         fun onEnter()
         fun onToggleLanguage()
+        /** Choice [index] of the strip was tapped (0 is the word already on screen). */
+        fun onPick(index: Int)
     }
 
     var listener: Listener? = null
@@ -36,6 +38,19 @@ class KeyboardView(context: Context) : View(context) {
             field = value
             invalidate()
         }
+
+    /**
+     * The strip above the keys: the word just changed (first, highlighted) and what else it could
+     * be. Empty: the strip stays, blank, so the keyboard never jumps.
+     */
+    var suggestions: List<String> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** Shown on the space bar beside the language: Telex or VNI. */
+    private var methodName = "Telex"
 
     /** Label of the Enter key (Go, Search, Send…), or null for the return arrow. */
     var enterLabel: String? = null
@@ -63,12 +78,16 @@ class KeyboardView(context: Context) : View(context) {
         const val BASE_KEY_DP = 54f
         const val BASE_TEXT_DP = 22f
         const val BASE_SMALL_DP = 14f
+        const val STRIP_DP = 40f
+        const val BASE_STRIP_DP = 17f
+        const val ROWS = 5
         const val DOUBLE_TAP_MS = 300L
     }
 
     private fun row(chars: String) = chars.map { Key(it.toString(), it.code) }
 
     private val letters: List<List<Key>> = listOf(
+        row("1234567890"),
         row("qwertyuiop"),
         row("asdfghjkl"),
         listOf(Key("⇧", SHIFT, 1.5f)) + row("zxcvbnm") + listOf(Key("⌫", DELETE, 1.5f)),
@@ -80,8 +99,10 @@ class KeyboardView(context: Context) : View(context) {
 
     private val symbols: List<List<Key>> = listOf(
         row("1234567890"),
-        row("@#%&-+()/"),
-        listOf(Key("=", '='.code, 1.5f)) + row("*\"':;!?") + listOf(Key("⌫", DELETE, 1.5f)),
+        row("@#$%&-+()/"),
+        row("~`|^_=<>[]"),
+        listOf(Key("{", '{'.code, 0.75f), Key("}", '}'.code, 0.75f)) + row("*\"':;!?") +
+            listOf(Key("⌫", DELETE, 1.5f)),
         listOf(
             Key("ABC", LETTERS, 1.5f), Key("🌐", LANGUAGE), Key(",", ','.code),
             Key(" ", SPACE, 4f), Key(".", '.'.code), Key("⏎", ENTER, 1.5f),
@@ -99,6 +120,9 @@ class KeyboardView(context: Context) : View(context) {
     private var splitGapPercent = 20
     private var spaceSwipe = true
     private val gap = 4 * density
+    private val stripHeight = STRIP_DP * density
+    /** Where each word of the strip is drawn, to find the one tapped. */
+    private val stripRects = ArrayList<RectF>()
     private val radius = 6 * density
 
     private val background = Paint().apply { color = Color.rgb(0x20, 0x22, 0x26) }
@@ -112,6 +136,7 @@ class KeyboardView(context: Context) : View(context) {
         textSize = 22 * density
     }
     private val smallText = Paint(textPaint).apply { textSize = 14 * density }
+    private val stripText = Paint(textPaint).apply { textSize = 17 * density }
 
     /** Keys held down, by pointer id. */
     private val down = HashMap<Int, Key>()
@@ -124,7 +149,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = (keyHeight * 4 + gap * 5).toInt()
+        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1)).toInt()
         setMeasuredDimension(width, height)
     }
 
@@ -138,9 +163,11 @@ class KeyboardView(context: Context) : View(context) {
         val font = prefs.fontPercent / 100f
         textPaint.textSize = BASE_TEXT_DP * density * font
         smallText.textSize = BASE_SMALL_DP * density * font
+        stripText.textSize = BASE_STRIP_DP * density * font
         splitWanted = prefs.split
         splitGapPercent = prefs.splitGapPercent
         spaceSwipe = prefs.spaceSwipe
+        methodName = if (prefs.method == Engine.VNI) "VNI" else "Telex"
         requestLayout()
         if (width > 0) layoutAll(width)
         invalidate()
@@ -163,7 +190,7 @@ class KeyboardView(context: Context) : View(context) {
         rows.forEachIndexed { r, keys ->
             val total = keys.sumOf { it.weight.toDouble() }.toFloat()
             var u = (10f - total) / 2f
-            val top = gap + r * (keyHeight + gap)
+            val top = stripHeight + gap + r * (keyHeight + gap)
             for (k in keys) {
                 val left = u
                 val right = u + k.weight
@@ -185,7 +212,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun shown(k: Key): String = when {
-        k.code == SPACE -> if (vietnamese) "Tiếng Việt" else "English"
+        k.code == SPACE -> if (vietnamese) "Tiếng Việt · $methodName" else "English"
         k.code == ENTER -> enterLabel ?: "⏎"
         k.code == SHIFT -> if (shift == 2) "⇪" else "⇧"
         k.code > 0 && shift > 0 && layer === letters -> k.label.uppercase()
@@ -194,6 +221,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+        drawStrip(canvas)
         val pressed = down.values.toSet()
         for (row in layer) for (k in row) {
             val paint = when {
@@ -211,9 +239,25 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    /** Words side by side, the first (on screen now) highlighted, the others to tap. */
+    private fun drawStrip(canvas: Canvas) {
+        stripRects.clear()
+        val words = suggestions
+        if (words.isEmpty()) return
+        val w = width / words.size.toFloat()
+        words.forEachIndexed { i, word ->
+            val r = RectF(i * w + gap, gap, (i + 1) * w - gap, stripHeight - gap / 2)
+            stripRects.add(r)
+            canvas.drawRoundRect(r, radius, radius, if (i == 0) accentPaint else specialPaint)
+            val y = r.centerY() - (stripText.descent() + stripText.ascent()) / 2
+            canvas.drawText(word, r.centerX(), y, stripText)
+        }
+    }
+
     /** The key under (x, y): the nearest on the row touched, so gaps never lose a tap. */
     private fun keyAt(x: Float, y: Float): Key? {
-        val r = ((y - gap / 2) / (keyHeight + gap)).toInt().coerceIn(0, layer.size - 1)
+        if (y < stripHeight) return null
+        val r = ((y - stripHeight - gap / 2) / (keyHeight + gap)).toInt().coerceIn(0, layer.size - 1)
         // In the gap between the halves the nearest key wins, as anywhere else.
         return layer[r].minByOrNull { k ->
             when {
@@ -229,6 +273,14 @@ class KeyboardView(context: Context) : View(context) {
         val id = e.getPointerId(i)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (e.getY(i) < stripHeight) {
+                    val picked = stripRects.indexOfFirst { it.contains(e.getX(i), e.getY(i)) }
+                    if (picked > 0) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        listener?.onPick(picked)
+                    }
+                    return true
+                }
                 val k = keyAt(e.getX(i), e.getY(i)) ?: return true
                 down[id] = k
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)

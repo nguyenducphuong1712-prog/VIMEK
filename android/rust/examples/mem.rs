@@ -8,7 +8,7 @@ fn main() {
     let before = rss_kb();
     let (s, v, p) = (std::fs::read(&a[1]).unwrap(), std::fs::read(&a[2]).unwrap(), std::fs::read(&a[3]).unwrap());
     let t = std::time::Instant::now();
-    let lm = vimek_android::Lm::load(&s, Some(&v), Some(&p)).unwrap();
+    let lm = vimek_android::Lm::load(&s, Some(&v), Some(&p), a.get(4).and_then(|f| std::fs::read(f).ok()).as_deref()).unwrap();
     let ms = t.elapsed().as_millis();
     drop((s, v, p));
     vimek_android::Lm::release_freed_memory();

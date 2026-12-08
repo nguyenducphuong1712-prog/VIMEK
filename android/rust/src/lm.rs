@@ -4,7 +4,7 @@
 //!
 //! Syllables are compared lowercase with the tone kept apart, so `hoà` and `hòa` are one entry.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
 
 /// `hoà`, `hòa`, `Hòa` → `hoa2`: lowercase, tone mark taken off and written as a digit at the end.
@@ -38,15 +38,19 @@ pub struct Lm {
     pair_lp: Vec<f32>,
     /// ln P of a syllable never seen.
     unseen: f32,
+    /// Common English words, lowercase: a plain word among them is not taken for a slip lightly.
+    english: HashSet<String>,
 }
 
 impl Lm {
     /// `syllables`: `{"hoang": [["hoàng", 146999], ...]}`. `vocab`: the LM `config.json` of the
     /// bundle (its `vocab` list numbers the syllables of `collocations.bin`). Without the pair
     /// table only the counts are used.
-    pub fn load(syllables: &[u8], vocab: Option<&[u8]>, pairs: Option<&[u8]>) -> Option<Lm> {
+    ///
+    /// `english`: common English words, one per line.
+    pub fn load(syllables: &[u8], vocab: Option<&[u8]>, pairs: Option<&[u8]>, english: Option<&[u8]>) -> Option<Lm> {
         let table: HashMap<String, Vec<(String, u32)>> = serde_json::from_slice(syllables).ok()?;
-        let mut lm = Lm { ids: HashMap::new(), counts: Vec::new(), uni: Vec::new(), rest: Vec::new(), pair_keys: Vec::new(), pair_lp: Vec::new(), unseen: 0.0 };
+        let mut lm = Lm { ids: HashMap::new(), counts: Vec::new(), uni: Vec::new(), rest: Vec::new(), pair_keys: Vec::new(), pair_lp: Vec::new(), unseen: 0.0, english: HashSet::new() };
         for (form, n) in table.into_values().flatten() {
             let id = lm.intern(&form);
             lm.counts[id as usize] = lm.counts[id as usize].saturating_add(n);
@@ -56,6 +60,10 @@ impl Lm {
         }
         if let (Some(v), Some(p)) = (vocab, pairs) {
             lm.read_pairs(v, p);
+        }
+        if let Some(text) = english.and_then(|e| std::str::from_utf8(e).ok()) {
+            lm.english = text.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect();
+            lm.english.shrink_to_fit();
         }
         let total: f64 = lm.counts.iter().map(|&n| n as f64).sum::<f64>().max(1.0);
         lm.uni = lm.counts.iter().map(|&n| ((n as f64 + 0.5) / total).ln() as f32).collect();
@@ -155,6 +163,11 @@ impl Lm {
 
     pub fn count_syllables(&self) -> usize {
         self.counts.iter().filter(|&&n| n > 0).count()
+    }
+
+    /// A common English word (letter case ignored).
+    pub fn is_english(&self, word: &str) -> bool {
+        self.english.contains(&word.to_lowercase())
     }
 
     pub fn pairs(&self) -> usize {

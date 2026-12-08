@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">VIMEK Bàn phím</string>
-    <string name="ime_name">VIMEK – Telex, sửa gõ nhầm</string>
-    <string name="subtype">Tiếng Việt (Telex)</string>
+    <string name="ime_name">VIMEK – Telex/VNI, sửa gõ nhầm</string>
+    <string name="subtype">Tiếng Việt (Telex, VNI)</string>
 </resources>

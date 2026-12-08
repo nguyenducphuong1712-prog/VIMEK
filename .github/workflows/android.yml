@@ -52,6 +52,12 @@ jobs:
           cp .build/lm/config.json "$A/lm_config.json"
           cp .build/lm/collocations.bin "$A/collocations.bin"
           unzip -p ".build/$SUGGEST_MODELS_FILE" LICENSE > "$A/models-LICENSE.txt"
+          # Common English words, never taken for slips lightly (wordfreq data, CC BY-SA 4.0).
+          python3 -m pip install --quiet --break-system-packages "wordfreq==3.1.1"
+          python3 -c "from wordfreq import top_n_list; print('\n'.join(w for w in top_n_list('en', 50000) if w.isascii() and w.isalpha()))" > .build/lm/english.txt
+          cp .build/lm/english.txt "$A/english.txt"
+          cp android/NOTICE-english.txt "$A/NOTICE-english.txt"
+          wc -l "$A/english.txt"
           ls -la "$A"
 
       - name: Test the engine and the bridge

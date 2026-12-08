@@ -17,7 +17,7 @@ fn main() {
     let syl = read("SYL").expect("SYL");
     let (vocab, pairs) = if mode == "ctx" { (read("VOCAB"), read("PAIRS")) } else { (None, None) };
     let t0 = std::time::Instant::now();
-    let lm = Lm::load(&syl, vocab.as_deref(), pairs.as_deref()).expect("tables");
+    let lm = Lm::load(&syl, vocab.as_deref(), pairs.as_deref(), read("ENGLISH").as_deref()).expect("tables");
     eprintln!("tables: {} syllables, {} pairs, {} ms", lm.count_syllables(), lm.pairs(), t0.elapsed().as_millis());
     if mode == "core" {
         let table: std::collections::HashMap<String, Vec<(String, u32)>> = serde_json::from_slice(&syl).unwrap();
@@ -32,6 +32,7 @@ fn main() {
         real_min: env_f("REAL_MIN", d.real_min as f32) as u32,
         plain: env_f("PLAIN", 1.0) > 0.0,
         plain_margin: env_f("PLAIN_MARGIN", d.plain_margin),
+        unseen_margin: env_f("UNSEEN_MARGIN", d.unseen_margin),
     };
     let stdout = io::stdout();
     let mut out = stdout.lock();

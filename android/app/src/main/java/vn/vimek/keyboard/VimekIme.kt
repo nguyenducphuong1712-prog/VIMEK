@@ -16,6 +16,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
     private lateinit var prefs: Prefs
     private var keyboard: KeyboardView? = null
     private var vietnamese = true
+    private var method = Engine.TELEX
     /** Passwords, numbers, phone numbers, addresses: keys go through as typed. */
     private var plainField = false
     /** Where the cursor should be after our own edits; -1 when unknown. */
@@ -34,7 +35,8 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
                 val syllables = assets.open("syllables.json").use { it.readBytes() }
                 val vocab = readAsset("lm_config.json")
                 val pairs = readAsset("collocations.bin")
-                Engine.loadTables(syllables, vocab, pairs)
+                val english = readAsset("english.txt")
+                Engine.loadTables(syllables, vocab, pairs, english)
             } catch (_: Exception) {
                 // No table: typing works, typo repair stays off.
             }
@@ -52,10 +54,16 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
     private fun resetEngine() {
         val before = currentInputConnection?.getTextBeforeCursor(CONTEXT_CHARS, 0)?.toString() ?: ""
         engine.reset(before)
+        keyboard?.suggestions = emptyList()
     }
 
     /** Settings may have changed in the app since the keyboard was last shown. */
     private fun applyPrefs() {
+        if (prefs.method != method) {
+            method = prefs.method
+            engine.setMethod(method)
+            resetEngine()
+        }
         engine.setRepair(prefs.repair)
         engine.setRepairPlain(prefs.repairPlain)
         keyboard?.applyPrefs(prefs)
@@ -133,6 +141,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
         val typed = out.text + if (out.pass) key else ""
         if (typed.isNotEmpty()) ic.commitText(typed, 1)
         ic.endBatchEdit()
+        keyboard?.suggestions = if (vietnamese && !plainField) engine.suggestions() else emptyList()
         if (expectedCursor >= 0) {
             expectedCursor = (expectedCursor - out.backspaces).coerceAtLeast(0) + typed.length
         }
@@ -189,6 +198,12 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
         }
         expectedCursor = -1
+    }
+
+    /** A word of the strip was tapped: it replaces the word just changed. */
+    override fun onPick(index: Int) {
+        if (index <= 0) return
+        apply(engine.choose(index), "")
     }
 
     override fun onToggleLanguage() {
