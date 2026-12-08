@@ -76,6 +76,11 @@ class SetupActivity : Activity() {
             toggle("Sửa cả từ gõ không dấu (nma → nam)", prefs.repairPlain) { prefs.repairPlain = it },
         )
         column.addView(
+            toggle("Đoán rộng: cả phím trên/dưới và hai lỗi trong một từ (rokfi → rồi)", prefs.repairWide) {
+                prefs.repairWide = it
+            },
+        )
+        column.addView(
             toggle("Giữ phím cách rồi vuốt trái/phải để đổi Việt ↔ Anh", prefs.spaceSwipe) {
                 prefs.spaceSwipe = it
             },

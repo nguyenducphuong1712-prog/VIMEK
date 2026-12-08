@@ -33,6 +33,13 @@ cạnh, 20% đảo phím, 15% thừa, 15% thiếu), kiểm tra lại trên một
 | 2 tiếng, chỉ từ có dấu Telex | 49,2% | 0,9% | 0 |
 | 2 tiếng, cả từ không dấu, danh sách tiếng Anh (mặc định) | 64,6% | 0,9% | 0 / 10.729 |
 
+Đoán rộng (mặc định bật, tắt được): phím ở hàng trên/dưới cũng tính là phím bên cạnh (`o` → `k l`),
+và một từ có thể có hai lỗi (`rokfi` → `rồi`: `k` thay `o`, rồi `f i` đảo chỗ). Với lỗi mô phỏng
+gần thực tế hơn (35% nhầm phím bên cạnh là phím trên/dưới, 15% từ gõ nhầm có hai lỗi): sửa đúng
+45,0% → 65,8%, sửa sai 6,3% → 2,5%; với kiểu lỗi cũ gần như không đổi (66,0% → 65,9%, sửa sai
+1,2% → 1,9%); không tiếng gõ đúng nào bị đổi, 1/3.000 từ tiếng Anh. Mỗi từ mất khoảng 1–2 ms trên
+máy tính.
+
 Lúc tiếp tục bản trước sửa lại tiếng trước: 110 lần, đúng cả 110. Gõ tiếng Anh ở chế độ tiếng Việt,
 phần sửa lỗi không đổi thêm từ nào trong 3.000 từ thử (Telex tự nó đã đổi 188); gõ tiếng Anh nên
 chuyển sang English. Chữ viết tắt hay gặp trên báo nhưng không phải âm tiết (`csis`) vẫn được coi là

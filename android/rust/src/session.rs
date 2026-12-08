@@ -9,7 +9,7 @@
 
 use crate::lm::Lm;
 use std::collections::HashSet;
-use vimek_core::{is_syllable, typo_alternatives, wants_marks, Engine, Key, Options, Output};
+use vimek_core::{is_syllable, typo_alternatives_with, wants_marks, Engine, Key, Options, Output, SlipKinds};
 
 /// Costs and margins, in natural-log units of probability.
 #[derive(Clone, Copy, Debug)]
@@ -30,11 +30,17 @@ pub struct Tuning {
     pub plain_margin: f32,
     /// ... one that is neither a syllable nor an English word this one.
     pub unseen_margin: f32,
+    /// Keys above and below count as neighbours too, at this cost.
+    pub wide: bool,
+    pub wide_cost: f32,
+    /// Two slips in one word, at this cost.
+    pub double: bool,
+    pub double_cost: f32,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { slip_cost: 3.0, missing_cost: 5.0, margin: 1.0, real_margin: 6.0, real_min: 30, plain: true, plain_margin: 10.0, unseen_margin: 5.0 }
+        Tuning { slip_cost: 3.0, missing_cost: 5.0, margin: 1.0, real_margin: 6.0, real_min: 30, plain: true, plain_margin: 10.0, unseen_margin: 5.0, wide: true, wide_cost: 4.0, double: true, double_cost: 8.0 }
     }
 }
 
@@ -298,9 +304,16 @@ impl Session {
         let typed: String = self.tail[start..sep_at].iter().collect();
         let t = self.tuning;
         let mut options = vec![(typed.clone(), 0.0)];
-        for (text, tier) in typo_alternatives(keys, &self.options, t.plain) {
+        let kinds = SlipKinds { plain: t.plain, wide: t.wide, double: t.double };
+        for (text, tier) in typo_alternatives_with(keys, &self.options, kinds) {
             if lm.count(&text) > 0 && !options.iter().any(|o| o.0 == text) {
-                options.push((text, if tier == 0 { t.slip_cost } else { t.missing_cost }));
+                let cost = match tier {
+                    0 => t.slip_cost,
+                    1 => t.missing_cost,
+                    2 => t.wide_cost,
+                    _ => t.double_cost,
+                };
+                options.push((text, cost));
             }
         }
         let seen = lm.count(&typed);
@@ -388,7 +401,8 @@ impl Session {
         // else the one before.
         let order = |opts: &[(String, f32)], chosen: usize| -> Vec<String> {
             let mut rest: Vec<&(String, f32)> = opts.iter().enumerate().filter(|(i, _)| *i != chosen && *i != 0).map(|(_, o)| o).collect();
-            rest.sort_by_key(|o| std::cmp::Reverse(lm.count(&o.0)));
+            // Fewer slips first, then the more common word.
+            rest.sort_by(|a, b| a.1.total_cmp(&b.1).then(lm.count(&b.0).cmp(&lm.count(&a.0))));
             let mut list = vec![opts[chosen].0.clone()];
             list.extend(rest.into_iter().take(3).map(|o| o.0.clone()));
             list.push(opts[0].0.clone());

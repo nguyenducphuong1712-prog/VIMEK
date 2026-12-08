@@ -38,6 +38,9 @@ class Engine(method: Int) {
 
     fun setRepairPlain(on: Boolean) = nativeSetPlain(handle, on)
 
+    /** Keys above and below count as neighbours, and two slips in one word are tried. */
+    fun setRepairWide(on: Boolean) = nativeSetWide(handle, on)
+
     fun setVietnamese(on: Boolean) = nativeSetVietnamese(handle, on)
 
     fun setMethod(method: Int) = nativeSetMethod(handle, method)
@@ -86,6 +89,7 @@ class Engine(method: Int) {
         @JvmStatic private external fun nativeSuggestions(handle: Long): String
         @JvmStatic private external fun nativeChoose(handle: Long, index: Int): String?
         @JvmStatic private external fun nativeSetPlain(handle: Long, on: Boolean)
+        @JvmStatic private external fun nativeSetWide(handle: Long, on: Boolean)
         @JvmStatic private external fun nativeSetVietnamese(handle: Long, on: Boolean)
         @JvmStatic private external fun nativeLoadTables(syllables: ByteArray, vocab: ByteArray?, pairs: ByteArray?, english: ByteArray?): Int
     }

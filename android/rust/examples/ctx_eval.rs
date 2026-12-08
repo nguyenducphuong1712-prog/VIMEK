@@ -33,6 +33,10 @@ fn main() {
         plain: env_f("PLAIN", 1.0) > 0.0,
         plain_margin: env_f("PLAIN_MARGIN", d.plain_margin),
         unseen_margin: env_f("UNSEEN_MARGIN", d.unseen_margin),
+        wide: env_f("WIDE", 1.0) > 0.0,
+        wide_cost: env_f("WIDE_COST", d.wide_cost),
+        double: env_f("DOUBLE", 1.0) > 0.0,
+        double_cost: env_f("DOUBLE_COST", d.double_cost),
     };
     let stdout = io::stdout();
     let mut out = stdout.lock();

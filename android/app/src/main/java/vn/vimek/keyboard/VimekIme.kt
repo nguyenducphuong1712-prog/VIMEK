@@ -67,6 +67,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
         engine.setRepair(prefs.repair)
         engine.setUserWords(prefs.userWords)
         engine.setRepairPlain(prefs.repairPlain)
+        engine.setRepairWide(prefs.repairWide)
         keyboard?.applyPrefs(prefs)
     }
 

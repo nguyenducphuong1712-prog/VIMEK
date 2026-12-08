@@ -131,6 +131,15 @@ pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeTakeLearned<'a>(env: 
     env.new_string(text).unwrap_or_default()
 }
 
+/// Wider guessing: keys above and below, two slips in one word.
+#[no_mangle]
+pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeSetWide(_env: JNIEnv, _class: JClass, handle: jlong, on: jboolean) {
+    if let Some(s) = session(handle) {
+        s.tuning.wide = on != 0;
+        s.tuning.double = on != 0;
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeKey(mut env: JNIEnv, _class: JClass, handle: jlong, code: jint) -> jstring {
     let out = match (session(handle), char::from_u32(code as u32)) {
@@ -255,7 +264,7 @@ mod tests {
         // The strip offers the other choice; picking it puts it in and keeps it.
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "caid "), "cái ");
-        assert_eq!(s.suggestions(), vec!["cái", "cài", "caid"]);
+        assert_eq!(s.suggestions(), vec!["cái", "cài", "cải", "cãi", "caid"]);
         let out = s.choose(1);
         assert_eq!((out.backspaces, out.text.as_str()), (3, "ài "));
         assert!(s.suggestions().is_empty());
@@ -287,6 +296,9 @@ mod tests {
         let last = s.suggestions().len() - 1;
         s.choose(last);
         assert_eq!(s.take_learned(), "caid");
+        // A key below the right one and two keys swapped: two slips in one word.
+        let mut s = Session::new(options(0));
+        assert_eq!(typed(&mut s, Some(&lm), "ddax rokfi "), "đã rồi ");
         // Words typed right are left alone.
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "hoom nay tooi ddi hocj "), "hôm nay tôi đi học ");

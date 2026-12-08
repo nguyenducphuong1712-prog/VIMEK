@@ -171,6 +171,28 @@ fn row_neighbours(c: char) -> Vec<char> {
     Vec::new()
 }
 
+/// How far each QWERTY row is shifted right, in keys (the rows are staggered).
+const ROW_OFFSETS: [f32; 3] = [0.0, 0.5, 1.5];
+
+/// The keys touching `c` on the rows above and below (`o` → `k l`, `k` → `i o m`).
+fn column_neighbours(c: char) -> Vec<char> {
+    let l = c.to_ascii_lowercase();
+    let Some((r, i)) = ROWS.iter().enumerate().find_map(|(r, row)| row.chars().position(|k| k == l).map(|i| (r, i))) else {
+        return Vec::new();
+    };
+    let x = ROW_OFFSETS[r] + i as f32;
+    let mut out = Vec::new();
+    for other in [r.wrapping_sub(1), r + 1] {
+        let Some(row) = ROWS.get(other) else { continue };
+        for (j, k) in row.chars().enumerate() {
+            if (ROW_OFFSETS[other] + j as f32 - x).abs() < 1.0 {
+                out.push(if c.is_ascii_uppercase() { k.to_ascii_uppercase() } else { k });
+            }
+        }
+    }
+    out
+}
+
 /// Which slips to try.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Slips {
@@ -185,6 +207,8 @@ pub(crate) struct Slips {
     /// Words without any sign of Vietnamese marks (`nma`, `thro`) are tried as well: only for a
     /// caller that weighs them with the words around them.
     pub plain: bool,
+    /// Touch keyboard: also the keys above and below (a third tier).
+    pub wide: bool,
 }
 
 /// Edited key sequences, most likely slip first. Empty when the keys should not be repaired.
@@ -226,8 +250,19 @@ pub(crate) fn candidates(keys: &[char], method: InputMethod, slips: Slips) -> Ve
         }
     }
 
+    let mut vertical = Vec::new();
+    if slips.wide {
+        for i in 0..n {
+            for c in column_neighbours(keys[i]) {
+                let mut k = keys.to_vec();
+                k[i] = c;
+                vertical.push(k);
+            }
+        }
+    }
+
     if !slips.insertions {
-        return vec![first];
+        return if slips.wide { vec![first, Vec::new(), vertical] } else { vec![first] };
     }
 
     // Tier 2: one key left out: a doubled vowel or `d` (Telex), or a common second letter.
@@ -253,7 +288,11 @@ pub(crate) fn candidates(keys: &[char], method: InputMethod, slips: Slips) -> Ve
             second.push(k);
         }
     }
-    vec![first, second]
+    if slips.wide {
+        vec![first, second, vertical]
+    } else {
+        vec![first, second]
+    }
 }
 
 #[cfg(test)]
@@ -274,22 +313,22 @@ mod tests {
 
     #[test]
     fn deliberate_undo_and_odd_lengths_are_left_alone() {
-        assert!(candidates(&keys("pass"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
-        assert!(candidates(&keys("a11"), InputMethod::Vni, Slips { insertions: true, touch: false, plain: false }).is_empty());
-        assert!(candidates(&keys("abs"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
-        assert!(candidates(&keys("khuan"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
-        assert!(candidates(&keys("abcdefghijkl"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false }).is_empty());
+        assert!(candidates(&keys("pass"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false, wide: false }).is_empty());
+        assert!(candidates(&keys("a11"), InputMethod::Vni, Slips { insertions: true, touch: false, plain: false, wide: false }).is_empty());
+        assert!(candidates(&keys("abs"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false, wide: false }).is_empty());
+        assert!(candidates(&keys("khuan"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false, wide: false }).is_empty());
+        assert!(candidates(&keys("abcdefghijkl"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false, wide: false }).is_empty());
     }
 
     #[test]
     fn insertions_keep_case() {
-        let tiers = candidates(&keys("NGIEENGS"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false });
+        let tiers = candidates(&keys("NGIEENGS"), InputMethod::Telex, Slips { insertions: true, touch: false, plain: false, wide: false });
         assert!(tiers[1].contains(&keys("NGHIEENGS")));
     }
 
     #[test]
     fn touch_tries_the_keys_beside() {
-        let tiers = candidates(&keys("tpis"), InputMethod::Telex, Slips { insertions: false, touch: true, plain: false });
+        let tiers = candidates(&keys("tpis"), InputMethod::Telex, Slips { insertions: false, touch: true, plain: false, wide: false });
         assert!(tiers[0].contains(&keys("tois")));
         assert_eq!(row_neighbours('a'), vec!['s']);
         assert_eq!(row_neighbours('S'), vec!['A', 'D']);

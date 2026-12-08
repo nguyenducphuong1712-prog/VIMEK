@@ -365,7 +365,7 @@ impl Engine {
         let count = |w: &Word| counts.get(&w.render(false)).max(counts.get(&w.render(true)));
         // Best score per written word (old-style tone placement as the key).
         let mut scored: Vec<(u32, u32, String, Word)> = Vec::new();
-        for (tier, keys_list) in typo::candidates(&self.keys, o.method, typo::Slips { insertions: true, touch: o.typo_touch, plain: false }).into_iter().enumerate() {
+        for (tier, keys_list) in typo::candidates(&self.keys, o.method, typo::Slips { insertions: true, touch: o.typo_touch, plain: false, wide: false }).into_iter().enumerate() {
             for keys in keys_list {
                 let Some(w) = valid(&keys) else { continue };
                 let n = count(&w);
@@ -630,31 +630,71 @@ pub fn compose_text(keys: &[char], options: &Options) -> String {
 /// `plain`: words with no sign of Vietnamese marks are tried too (`nma` → `nam`), for a caller
 /// that checks them against the words around them.
 pub fn typo_alternatives(keys: &[char], options: &Options, plain: bool) -> Vec<(String, u8)> {
+    typo_alternatives_with(keys, options, SlipKinds { plain, wide: false, double: false })
+}
+
+/// Which slips [`typo_alternatives_with`] tries beyond one swapped, doubled, missing or
+/// row-neighbour key.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SlipKinds {
+    /// Words with no sign of Vietnamese marks.
+    pub plain: bool,
+    /// The keys above and below on a touch keyboard (tier 2).
+    pub wide: bool,
+    /// Two slips in one word (tier 3), e.g. `rokfi` → `rồi`.
+    pub double: bool,
+}
+
+/// Like [`typo_alternatives`], with tiers 2 (key above or below) and 3 (two slips) as asked.
+pub fn typo_alternatives_with(keys: &[char], options: &Options, kinds: SlipKinds) -> Vec<(String, u8)> {
     let rules = rules_of(options);
     let literal = compose(keys, &rules).render(options.modern_tone);
-    let mut out: Vec<(String, u8)> = Vec::new();
-    let slips = typo::Slips { insertions: true, touch: options.typo_touch, plain };
-    for (tier, list) in typo::candidates(keys, options.method, slips).into_iter().enumerate() {
+    let slips = typo::Slips { insertions: true, touch: options.typo_touch, plain: kinds.plain, wide: kinds.wide };
+    let mut best: Vec<(String, u8)> = Vec::new();
+    let add = |k: &[char], tier: u8, best: &mut Vec<(String, u8)>| {
+        if !typo::one_tone(k, options.method) {
+            return;
+        }
+        let mut w = compose(k, &rules);
+        if w.literal {
+            return;
+        }
+        complete_uo(&mut w);
+        if !check(&w.letters, w.tone, true, options.allow_foreign_consonants) {
+            return;
+        }
+        let text = w.render(options.modern_tone);
+        if text == literal {
+            return;
+        }
+        match best.iter_mut().find(|e| e.0 == text) {
+            Some(e) => e.1 = e.1.min(tier),
+            None => best.push((text, tier)),
+        }
+    };
+    let first = typo::candidates(keys, options.method, slips);
+    for (tier, list) in first.iter().enumerate() {
         for k in list {
-            if !typo::one_tone(&k, options.method) {
-                continue;
-            }
-            let mut w = compose(&k, &rules);
-            if w.literal {
-                continue;
-            }
-            complete_uo(&mut w);
-            if !check(&w.letters, w.tone, true, options.allow_foreign_consonants) {
-                continue;
-            }
-            let text = w.render(options.modern_tone);
-            if text == literal || out.iter().any(|e| e.0 == text) {
-                continue;
-            }
-            out.push((text, tier as u8));
+            add(k, tier as u8, &mut best);
         }
     }
-    out
+    if kinds.double {
+        // A second slip on top of the first (swaps, neighbours, a missing key; not wide twice).
+        let again = typo::Slips { wide: false, ..slips };
+        let mut seen: std::collections::HashSet<Vec<char>> = std::collections::HashSet::new();
+        for list in &first {
+            for k1 in list {
+                for list2 in typo::candidates(k1, options.method, again) {
+                    for k2 in list2 {
+                        if k2 != keys && seen.insert(k2.clone()) {
+                            add(&k2, 3, &mut best);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best
 }
 
 /// Whether `text` is one well-formed Vietnamese syllable (`cái`, `nam`), as opposed to an

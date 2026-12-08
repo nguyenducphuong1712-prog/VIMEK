@@ -35,6 +35,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean(REPAIR_PLAIN, true)
         set(v) = p.edit().putBoolean(REPAIR_PLAIN, v).apply()
 
+    /** Keys above and below count as neighbours; two slips in one word (`rokfi` → `rồi`). */
+    var repairWide: Boolean
+        get() = p.getBoolean(REPAIR_WIDE, true)
+        set(v) = p.edit().putBoolean(REPAIR_WIDE, v).apply()
+
     /** Key height, percent of normal (70–150). */
     var heightPercent: Int
         get() = p.getInt(HEIGHT, 100).coerceIn(MIN_PERCENT, MAX_PERCENT)
@@ -87,6 +92,7 @@ class Prefs(context: Context) {
         private const val USER_WORDS = "user_words"
         private const val REPAIR = "repair"
         private const val REPAIR_PLAIN = "repair_plain"
+        private const val REPAIR_WIDE = "repair_wide"
         private const val HEIGHT = "height_percent"
         private const val FONT = "font_percent"
         private const val SPLIT = "split"
