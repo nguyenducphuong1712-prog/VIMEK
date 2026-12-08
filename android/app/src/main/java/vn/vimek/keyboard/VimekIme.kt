@@ -65,6 +65,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
             resetEngine()
         }
         engine.setRepair(prefs.repair)
+        engine.setUserWords(prefs.userWords)
         engine.setRepairPlain(prefs.repairPlain)
         keyboard?.applyPrefs(prefs)
     }
@@ -143,6 +144,7 @@ class VimekIme : InputMethodService(), KeyboardView.Listener {
         ic.endBatchEdit()
         keyboard?.suggestions =
             if (vietnamese && !plainField && prefs.suggestionStrip) engine.suggestions() else emptyList()
+        prefs.addUserWords(engine.takeLearned())
         if (expectedCursor >= 0) {
             expectedCursor = (expectedCursor - out.backspaces).coerceAtLeast(0) + typed.length
         }

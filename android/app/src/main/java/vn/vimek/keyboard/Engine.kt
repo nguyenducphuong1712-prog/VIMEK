@@ -23,6 +23,12 @@ class Engine(method: Int) {
 
     fun setRepair(on: Boolean) = nativeSetRepair(handle, on)
 
+    /** The user's own words: never changed by typo repair. */
+    fun setUserWords(words: Collection<String>) = nativeSetUserWords(handle, words.joinToString("\n"))
+
+    /** Words learned since the last call (put back with ⌫, chosen as typed from the strip). */
+    fun takeLearned(): List<String> = nativeTakeLearned(handle).split('\n').filter { it.isNotEmpty() }
+
     /** What the word just changed could be instead, the one on screen first; empty for none. */
     fun suggestions(): List<String> =
         nativeSuggestions(handle).split('\n').filter { it.isNotEmpty() }
@@ -75,6 +81,8 @@ class Engine(method: Int) {
         @JvmStatic private external fun nativeBackspace(handle: Long): String?
         @JvmStatic private external fun nativeReset(handle: Long, before: String)
         @JvmStatic private external fun nativeSetRepair(handle: Long, on: Boolean)
+        @JvmStatic private external fun nativeSetUserWords(handle: Long, words: String)
+        @JvmStatic private external fun nativeTakeLearned(handle: Long): String
         @JvmStatic private external fun nativeSuggestions(handle: Long): String
         @JvmStatic private external fun nativeChoose(handle: Long, index: Int): String?
         @JvmStatic private external fun nativeSetPlain(handle: Long, on: Boolean)

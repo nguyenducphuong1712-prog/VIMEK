@@ -111,6 +111,24 @@ class SetupActivity : Activity() {
                 prefs.splitGapPercent, Prefs.MIN_GAP, Prefs.MAX_GAP, "%",
             ) { prefs.splitGapPercent = it },
         )
+        val words = text("")
+        fun showWords() {
+            val list = prefs.userWords.sorted()
+            words.text = "Từ của bạn (không bao giờ bị sửa): " +
+                (if (list.isEmpty()) "chưa có" else "${list.size} từ — " + list.take(30).joinToString(", ")) +
+                "\nMột từ được thêm khi bạn bấm ⌫ ngay sau khi nó bị sửa, hoặc chạm vào đúng chữ đã gõ trên dải gợi ý."
+        }
+        showWords()
+        column.addView(words)
+        column.addView(
+            Button(this).apply {
+                text = "Xoá danh sách từ của bạn"
+                setOnClickListener {
+                    prefs.clearUserWords()
+                    showWords()
+                }
+            },
+        )
         column.addView(text("Thay đổi có hiệu lực từ lần bàn phím hiện lên sau.", 13f))
 
         column.addView(

@@ -15,6 +15,11 @@ vậy từ trước cũng được sửa lại khi từ sau làm rõ nghĩa (`Xo
 các chữ khác có thể đúng (`cái | cài | caid`): chạm để đổi. Bấm ⌫ ngay sau một lần sửa để lấy lại
 đúng chữ đã gõ; hai từ đó không bị sửa nữa.
 
+Từ của riêng bạn: khi bạn bấm ⌫ ngay sau một lần sửa, hoặc chạm vào đúng chữ đã gõ trên dải gợi ý,
+chữ đó vào danh sách "từ của bạn" (lưu trong máy, xem và xoá được trong cài đặt) và không bao giờ
+bị sửa nữa. Bảng thống kê chung chỉ dùng để chấm điểm; chữ viết tắt hay tên riêng không phải âm
+tiết (`csis`) không được bảo vệ cho tới khi chính bạn giữ nó lại.
+
 Từ gõ không dấu chỉ được sửa dễ dàng khi nó vừa không phải âm tiết tiếng Việt vừa không phải từ
 tiếng Anh thông dụng (danh sách 48 nghìn từ của wordfreq, CC BY-SA 4.0, `NOTICE-english.txt`);
 từ tiếng Anh chỉ đổi khi ngữ cảnh tiếng Việt rất rõ.

@@ -115,6 +115,22 @@ pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeChoose(mut env: JNIEn
     reply(&mut env, &out)
 }
 
+/// The user's own words, one per line: never changed.
+#[no_mangle]
+pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeSetUserWords(mut env: JNIEnv, _class: JClass, handle: jlong, words: JString) {
+    let text: String = if words.is_null() { String::new() } else { env.get_string(&words).map(Into::into).unwrap_or_default() };
+    if let Some(s) = session(handle) {
+        s.set_user_words(&text);
+    }
+}
+
+/// Words learned since the last call (put back with Backspace, chosen as typed), one per line.
+#[no_mangle]
+pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeTakeLearned<'a>(env: JNIEnv<'a>, _class: JClass, handle: jlong) -> JString<'a> {
+    let text = session(handle).map(|s| s.take_learned()).unwrap_or_default();
+    env.new_string(text).unwrap_or_default()
+}
+
 #[no_mangle]
 pub extern "system" fn Java_vn_vimek_keyboard_Engine_nativeKey(mut env: JNIEnv, _class: JClass, handle: jlong, code: jint) -> jstring {
     let out = match (session(handle), char::from_u32(code as u32)) {
@@ -234,6 +250,7 @@ mod tests {
         assert_eq!(typed(&mut s, Some(&lm), "vieetj nma "), "việt nam ");
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "vieetj nma <"), "việt nma ");
+        let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "vieetj nma <hay "), "việt nma hay ");
         // The strip offers the other choice; picking it puts it in and keeps it.
         let mut s = Session::new(options(0));
@@ -255,6 +272,21 @@ mod tests {
         // Common English words stay.
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "kind "), "kind ");
+        // A word put back with Backspace is the user's own: learned, and left alone next time.
+        let mut s = Session::new(options(0));
+        assert_eq!(typed(&mut s, Some(&lm), "car csis <"), "cả csis ");
+        assert_eq!(s.take_learned(), "csis");
+        assert_eq!(s.take_learned(), "");
+        assert_eq!(typed(&mut s, Some(&lm), "csis "), "csis ");
+        let mut s = Session::new(options(0));
+        s.set_user_words("csis\n");
+        assert_eq!(typed(&mut s, Some(&lm), "car csis "), "cả csis ");
+        // ... or chosen as typed from the strip.
+        let mut s = Session::new(options(0));
+        assert_eq!(typed(&mut s, Some(&lm), "caid "), "cái ");
+        let last = s.suggestions().len() - 1;
+        s.choose(last);
+        assert_eq!(s.take_learned(), "caid");
         // Words typed right are left alone.
         let mut s = Session::new(options(0));
         assert_eq!(typed(&mut s, Some(&lm), "hoom nay tooi ddi hocj "), "hôm nay tôi đi học ");

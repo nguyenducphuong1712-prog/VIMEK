@@ -8,6 +8,7 @@
 //! was typed and leaves those words alone from then on.
 
 use crate::lm::Lm;
+use std::collections::HashSet;
 use vimek_core::{is_syllable, typo_alternatives, wants_marks, Engine, Key, Options, Output};
 
 /// Costs and margins, in natural-log units of probability.
@@ -67,6 +68,8 @@ struct Undo {
     before: Vec<char>,
     /// Where the last word started before the change.
     start: usize,
+    /// The words as typed that the change replaced: put back, they are the user's own words.
+    typed: Vec<String>,
 }
 
 /// The word just changed and what else it could be, for the strip of choices above the keys.
@@ -89,6 +92,11 @@ pub struct Session {
     last: Option<Slot>,
     undo: Option<Undo>,
     pick: Option<Pick>,
+    /// The user's own words (lowercase), never changed: words put back with Backspace or chosen
+    /// as typed from the strip.
+    user_words: HashSet<String>,
+    /// Words learned since the keyboard last asked, for it to keep.
+    learned: Vec<String>,
     pub repair: bool,
     pub tuning: Tuning,
 }
@@ -116,12 +124,29 @@ impl Session {
     pub fn new(options: Options) -> Session {
         // Repair is done here, with context; the engine's own one-word repair stays off.
         let engine = Engine::new(Options { typo_repair: false, ..options });
-        Session { engine, options, tail: Vec::new(), floor: 0, last: None, undo: None, pick: None, repair: true, tuning: Tuning::default() }
+        Session { engine, options, tail: Vec::new(), floor: 0, last: None, undo: None, pick: None, user_words: HashSet::new(), learned: Vec::new(), repair: true, tuning: Tuning::default() }
     }
 
     pub fn set_options(&mut self, options: Options) {
         self.options = options;
         self.engine.set_options(Options { typo_repair: false, ..options });
+    }
+
+    /// The user's own words, one per line (kept by the keyboard between sessions).
+    pub fn set_user_words(&mut self, words: &str) {
+        self.user_words = words.lines().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
+    }
+
+    /// Words learned since the last call, one per line, for the keyboard to keep.
+    pub fn take_learned(&mut self) -> String {
+        std::mem::take(&mut self.learned).join("\n")
+    }
+
+    fn learn(&mut self, word: &str) {
+        let w = word.to_lowercase();
+        if !w.is_empty() && self.user_words.insert(w.clone()) {
+            self.learned.push(w);
+        }
     }
 
     pub fn set_vietnamese(&mut self, on: bool) {
@@ -187,6 +212,9 @@ impl Session {
             let old = self.tail.clone();
             self.tail.truncate(u.from);
             self.tail.extend(u.before);
+            for w in &u.typed {
+                self.learn(w);
+            }
             if let Some(s) = &mut self.last {
                 s.chosen = 0;
                 s.start = u.start;
@@ -228,6 +256,10 @@ impl Session {
         let new_chars: Vec<char> = new.chars().collect();
         let delta = new_chars.len() as isize - now.len() as isize;
         self.tail.splice(p.start..end, new_chars);
+        // The last choice is the word as typed: the user's own word from now on.
+        if index + 1 == p.options.len() {
+            self.learn(new);
+        }
         if let Some(last) = &mut self.last {
             if p.is_last {
                 if let Some(i) = last.options.iter().position(|o| &o.0 == new) {
@@ -276,7 +308,10 @@ impl Session {
         let raw: String = keys.iter().collect();
         let english = lm.is_english(&raw) || lm.is_english(&typed);
         let syllable = is_syllable(&typed, false);
-        let margin = if seen >= t.real_min && (syllable || english) {
+        let margin = if self.user_words.contains(&typed.to_lowercase()) {
+            // The user's own word: left as typed.
+            f32::INFINITY
+        } else if seen >= t.real_min && (syllable || english) {
             // A common syllable or English word: only clear context changes it. Something seen
             // often that is neither (`csis`, an abbreviation in the news) does not count.
             t.real_margin
@@ -368,7 +403,14 @@ impl Session {
         new.push(sep);
         self.tail.truncate(from);
         self.tail.extend(new);
-        self.undo = Some(Undo { from, before, start });
+        let mut typed_words = vec![];
+        if ci != 0 {
+            typed_words.push(cur.options[0].0.clone());
+        }
+        if let Some(p) = prev.as_ref().filter(|_| changed_prev && pi != 0) {
+            typed_words.push(p.options[0].0.clone());
+        }
+        self.undo = Some(Undo { from, before, start, typed: typed_words });
         self.last = Some(cur);
     }
 }

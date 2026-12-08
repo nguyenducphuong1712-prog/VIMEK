@@ -6,6 +6,20 @@ import android.content.Context
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("vimek", Context.MODE_PRIVATE)
 
+    /**
+     * The user's own words (lowercase): never changed by typo repair. A word is added when the user
+     * puts it back with ⌫ right after a repair, or picks it as typed from the strip.
+     */
+    val userWords: Set<String>
+        get() = p.getStringSet(USER_WORDS, emptySet())?.toSet() ?: emptySet()
+
+    fun addUserWords(words: Collection<String>) {
+        if (words.isEmpty()) return
+        p.edit().putStringSet(USER_WORDS, userWords + words).apply()
+    }
+
+    fun clearUserWords() = p.edit().remove(USER_WORDS).apply()
+
     /** Typing method: [Engine.TELEX] or [Engine.VNI]. */
     var method: Int
         get() = if (p.getInt(METHOD, Engine.TELEX) == Engine.VNI) Engine.VNI else Engine.TELEX
@@ -70,6 +84,7 @@ class Prefs(context: Context) {
         /** Screens at least this wide (dp) count as wide. */
         const val WIDE_DP = 600
         private const val METHOD = "method"
+        private const val USER_WORDS = "user_words"
         private const val REPAIR = "repair"
         private const val REPAIR_PLAIN = "repair_plain"
         private const val HEIGHT = "height_percent"
