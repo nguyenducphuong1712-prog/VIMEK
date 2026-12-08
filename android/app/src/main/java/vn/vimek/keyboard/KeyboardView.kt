@@ -6,10 +6,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Handler
+import android.os.Build
 import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 
 /**
  * A plain QWERTY keyboard drawn by hand: letters, a symbols layer, Shift (twice for caps lock),
@@ -152,9 +154,34 @@ class KeyboardView(context: Context) : View(context) {
     private var spaceSwiped = false
     private var spacePointer = -1
 
+    /**
+     * Height of the system's own bar drawn over the bottom of the keyboard (the ⌄ that closes it,
+     * the keyboard switcher, the gesture line). The keys stay above it.
+     */
+    private var systemBottom = 0
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        val bottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            insets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.tappableElement()).bottom
+        } else {
+            @Suppress("DEPRECATION")
+            insets.systemWindowInsetBottom
+        }
+        if (bottom != systemBottom) {
+            systemBottom = bottom
+            requestLayout()
+        }
+        return super.onApplyWindowInsets(insets)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestApplyInsets()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1) + BOTTOM_DP * density).toInt()
+        val height = (stripHeight + keyHeight * ROWS + gap * (ROWS + 1) + BOTTOM_DP * density).toInt() + systemBottom
         setMeasuredDimension(width, height)
     }
 
